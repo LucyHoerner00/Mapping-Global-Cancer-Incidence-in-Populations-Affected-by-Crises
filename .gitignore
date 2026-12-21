@@ -1,0 +1,23 @@
+# R
+.Rhistory
+.RData
+.Rproj.user/
+*.Rproj
+
+# GLOBOCAN input files are not redistributed (INFORM files are included)
+Globocan*.csv
+population.csv
+GCO_country_info.xlsx
+dict_country.csv
+G2022_*.csv
+hdi_2022.xlsx
+HDI_Globocan_2022_missing.csv
+Income.xlsx
+shape/
+
+# outputs are re-created by the code
+output/
+
+# OS files
+.DS_Store
+Thumbs.db
