@@ -42,12 +42,6 @@ All input files are expected in the project folder (the folder of the Rmd files)
 | All GLOBOCAN- and IARC-related files (not included): cancer incidence, population, country information, annexes, HDI | Based on GLOBOCAN 2022 (Global Cancer Observatory, https://gco.iarc.fr/today) and UNDP; retrieved from internal IARC tables |
 | INFORM Severity Index 2022 (included): monthly severity and indicator files | INFORM Severity, https://drmkc.jrc.ec.europa.eu/inform-index/INFORM-Severity/Results-and-data |
 
-## System requirements
-
-- **Software:** R 4.4.1 and RStudio 2024.04.2. Pandoc is needed for knitting (included with RStudio). The package versions of a run are printed at the end of the knitted document.
-- **Tested on:** R 4.4.1 on [operating system and version, e.g. Windows 11] (to be completed).
-- **Hardware:** no non-standard hardware is needed; a normal desktop or laptop computer is sufficient.
-
 ## Installation
 
 1. Install R and RStudio.
@@ -58,37 +52,16 @@ All input files are expected in the project folder (the folder of the Rmd files)
 install.packages(c("readxl", "dplyr", "tidyr", "readr", "purrr", "stringr", "scales", "knitr", "rmarkdown"))
 ```
 
-Typical install time: [minutes, to be completed].
-
 ## Demo
 
 The folder `demo/` contains a short script that runs the core step of the method (INFORM crisis data, exposure weight, crisis-affected cases) for one month.
 
 - `Severity_june.xlsx`, `inform_jun.xlsx`: INFORM Severity files for June 2022 (public data, same format as the 2022 inputs of the full analysis).
 - `population_demo.csv`: national populations (INFORM country indicator sheet).
-- `cases_simulated.csv`: **simulated** cancer case counts for eight cancer types. These are random numbers, not GLOBOCAN estimates, and the results are not meaningful. Only the cases are simulated; the INFORM files are the public originals.
+- `cases_simulated.csv`: **simulated** cancer case counts for eight cancer types. These are random numbers, not GLOBOCAN estimates, and the results are not meaningful. 
 - `demo_exposure_weight.R`: the script (needs only `readxl`, `dplyr`, `readr`, `stringr`).
 
 How to run: open `demo/demo_exposure_weight.R` in RStudio, set the working directory to the `demo` folder (Session > Set Working Directory > To Source File Location) and run the script, or in a terminal run `Rscript demo_exposure_weight.R` from inside `demo/`.
-
-Expected output (printed, and saved as `demo/demo_output.csv`): 74 countries with a quantified crisis, a mean exposure weight of 0.687, and one row per simulated cancer type with the number of cases in crisis-affected areas and the percentage:
-
-```
-Countries with a quantified crisis: 74
-Mean exposure weight: 0.687
-
- cancer_label cases_in_crisis_countries cases_crisis percent
-       Breast                     79981        50290   62.88
- Cervix uteri                     90247        55628   61.64
-   Colorectum                     69785        40209   57.62
-    Leukaemia                     76808        45597   59.36
-        Liver                     77683        45882   59.06
-         Lung                     71573        46754   65.32
-     Prostate                     72593        46155   63.58
-      Stomach                     70684        45305   64.10
-```
-
-Expected run time: under 10 seconds. [Add your own test on R 4.4.1 / Windows.]
 
 The demo uses one month and a simple rule (people living in the affected area divided by national population, capped at 1). The full analysis in `02_main_analysis.Rmd` averages over all active months and adds the data checks, scenarios and uncertainty.
 
@@ -110,4 +83,4 @@ Lucy Hörner, International Agency for Research on Cancer (IARC/WHO), hornerl@ia
 
 ## License and citation
 
-The code is released under the MIT license (see `LICENSE`). DOI of the archived version: *to be added (for example Zenodo)*.
+The code is released under the MIT license (see `LICENSE`). 
