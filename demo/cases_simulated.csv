@@ -1,0 +1,657 @@
+iso3,cancer_label,cases
+AGO,Breast,486
+AGO,Lung,698
+AGO,Colorectum,670
+AGO,Prostate,1177
+AGO,Stomach,130
+AGO,Liver,977
+AGO,Cervix uteri,397
+AGO,Leukaemia,839
+ARM,Breast,61
+ARM,Lung,44
+ARM,Colorectum,22
+ARM,Prostate,91
+ARM,Stomach,35
+ARM,Liver,14
+ARM,Cervix uteri,59
+ARM,Leukaemia,27
+AZE,Breast,125
+AZE,Lung,65
+AZE,Colorectum,347
+AZE,Prostate,164
+AZE,Stomach,535
+AZE,Liver,80
+AZE,Cervix uteri,362
+AZE,Leukaemia,323
+BDI,Breast,503
+BDI,Lung,225
+BDI,Colorectum,622
+BDI,Prostate,317
+BDI,Stomach,65
+BDI,Liver,363
+BDI,Cervix uteri,160
+BDI,Leukaemia,443
+BFA,Breast,351
+BFA,Lung,624
+BFA,Colorectum,415
+BFA,Prostate,198
+BFA,Stomach,200
+BFA,Liver,868
+BFA,Cervix uteri,236
+BFA,Leukaemia,732
+BGD,Breast,5454
+BGD,Lung,3860
+BGD,Colorectum,5908
+BGD,Prostate,3968
+BGD,Stomach,2662
+BGD,Liver,2525
+BGD,Cervix uteri,7307
+BGD,Leukaemia,7509
+BRA,Breast,6855
+BRA,Lung,4610
+BRA,Colorectum,2457
+BRA,Prostate,3273
+BRA,Stomach,4597
+BRA,Liver,3016
+BRA,Cervix uteri,5633
+BRA,Leukaemia,5127
+CAF,Breast,23
+CAF,Lung,63
+CAF,Colorectum,220
+CAF,Prostate,210
+CAF,Stomach,98
+CAF,Liver,66
+CAF,Cervix uteri,13
+CAF,Leukaemia,102
+CHL,Breast,212
+CHL,Lung,157
+CHL,Colorectum,221
+CHL,Prostate,159
+CHL,Stomach,514
+CHL,Liver,302
+CHL,Cervix uteri,115
+CHL,Leukaemia,232
+CMR,Breast,394
+CMR,Lung,398
+CMR,Colorectum,959
+CMR,Prostate,80
+CMR,Stomach,377
+CMR,Liver,386
+CMR,Cervix uteri,798
+CMR,Leukaemia,569
+COD,Breast,3377
+COD,Lung,1654
+COD,Colorectum,2154
+COD,Prostate,2001
+COD,Stomach,651
+COD,Liver,5622
+COD,Cervix uteri,2403
+COD,Leukaemia,2586
+COG,Breast,146
+COG,Lung,31
+COG,Colorectum,82
+COG,Prostate,273
+COG,Stomach,80
+COG,Liver,288
+COG,Cervix uteri,157
+COG,Leukaemia,81
+COL,Breast,781
+COL,Lung,638
+COL,Colorectum,581
+COL,Prostate,790
+COL,Stomach,1210
+COL,Liver,739
+COL,Cervix uteri,506
+COL,Leukaemia,2533
+CRI,Breast,59
+CRI,Lung,206
+CRI,Colorectum,154
+CRI,Prostate,222
+CRI,Stomach,181
+CRI,Liver,92
+CRI,Cervix uteri,28
+CRI,Leukaemia,122
+DJI,Breast,34
+DJI,Lung,28
+DJI,Colorectum,12
+DJI,Prostate,38
+DJI,Stomach,54
+DJI,Liver,11
+DJI,Cervix uteri,4
+DJI,Leukaemia,12
+DOM,Breast,429
+DOM,Lung,191
+DOM,Colorectum,261
+DOM,Prostate,160
+DOM,Stomach,63
+DOM,Liver,366
+DOM,Cervix uteri,332
+DOM,Leukaemia,199
+DZA,Breast,586
+DZA,Lung,610
+DZA,Colorectum,633
+DZA,Prostate,227
+DZA,Stomach,1480
+DZA,Liver,260
+DZA,Cervix uteri,785
+DZA,Leukaemia,622
+ECU,Breast,419
+ECU,Lung,387
+ECU,Colorectum,204
+ECU,Prostate,164
+ECU,Stomach,45
+ECU,Liver,414
+ECU,Cervix uteri,347
+ECU,Leukaemia,113
+EGY,Breast,5567
+EGY,Lung,1996
+EGY,Colorectum,1515
+EGY,Prostate,3967
+EGY,Stomach,3391
+EGY,Liver,1541
+EGY,Cervix uteri,1128
+EGY,Leukaemia,663
+ERI,Breast,215
+ERI,Lung,193
+ERI,Colorectum,192
+ERI,Prostate,77
+ERI,Stomach,142
+ERI,Liver,161
+ERI,Cervix uteri,109
+ERI,Leukaemia,168
+ESP,Breast,277
+ESP,Lung,317
+ESP,Colorectum,536
+ESP,Prostate,470
+ESP,Stomach,975
+ESP,Liver,1463
+ESP,Cervix uteri,521
+ESP,Leukaemia,720
+ETH,Breast,2635
+ETH,Lung,5824
+ETH,Colorectum,3019
+ETH,Prostate,1177
+ETH,Stomach,3175
+ETH,Liver,2351
+ETH,Cervix uteri,1835
+ETH,Leukaemia,2888
+GRC,Breast,508
+GRC,Lung,458
+GRC,Colorectum,185
+GRC,Prostate,126
+GRC,Stomach,374
+GRC,Liver,73
+GRC,Cervix uteri,542
+GRC,Leukaemia,267
+GTM,Breast,530
+GTM,Lung,256
+GTM,Colorectum,105
+GTM,Prostate,407
+GTM,Stomach,195
+GTM,Liver,167
+GTM,Cervix uteri,123
+GTM,Leukaemia,482
+HND,Breast,200
+HND,Lung,52
+HND,Colorectum,214
+HND,Prostate,230
+HND,Stomach,332
+HND,Liver,128
+HND,Cervix uteri,133
+HND,Leukaemia,192
+HTI,Breast,592
+HTI,Lung,199
+HTI,Colorectum,42
+HTI,Prostate,368
+HTI,Stomach,168
+HTI,Liver,298
+HTI,Cervix uteri,451
+HTI,Leukaemia,252
+HUN,Breast,330
+HUN,Lung,494
+HUN,Colorectum,399
+HUN,Prostate,83
+HUN,Stomach,143
+HUN,Liver,140
+HUN,Cervix uteri,352
+HUN,Leukaemia,177
+IDN,Breast,3930
+IDN,Lung,3206
+IDN,Colorectum,9823
+IDN,Prostate,5903
+IDN,Stomach,5550
+IDN,Liver,11620
+IDN,Cervix uteri,9005
+IDN,Leukaemia,8220
+IND,Breast,42545
+IND,Lung,38998
+IND,Colorectum,12196
+IND,Prostate,20575
+IND,Stomach,26630
+IND,Liver,30136
+IND,Cervix uteri,10152
+IND,Leukaemia,24636
+IRN,Breast,344
+IRN,Lung,730
+IRN,Colorectum,2506
+IRN,Prostate,1803
+IRN,Stomach,1369
+IRN,Liver,1403
+IRN,Cervix uteri,1479
+IRN,Leukaemia,3651
+IRQ,Breast,1592
+IRQ,Lung,1268
+IRQ,Colorectum,1352
+IRQ,Prostate,556
+IRQ,Stomach,543
+IRQ,Liver,530
+IRQ,Cervix uteri,1494
+IRQ,Leukaemia,1940
+ITA,Breast,676
+ITA,Lung,1200
+ITA,Colorectum,1169
+ITA,Prostate,586
+ITA,Stomach,1212
+ITA,Liver,891
+ITA,Cervix uteri,2409
+ITA,Leukaemia,1637
+JOR,Breast,125
+JOR,Lung,50
+JOR,Colorectum,392
+JOR,Prostate,352
+JOR,Stomach,382
+JOR,Liver,311
+JOR,Cervix uteri,505
+JOR,Leukaemia,103
+KEN,Breast,1492
+KEN,Lung,396
+KEN,Colorectum,942
+KEN,Prostate,1522
+KEN,Stomach,1763
+KEN,Liver,2502
+KEN,Cervix uteri,1574
+KEN,Leukaemia,1738
+LBN,Breast,157
+LBN,Lung,205
+LBN,Colorectum,324
+LBN,Prostate,294
+LBN,Stomach,243
+LBN,Liver,84
+LBN,Cervix uteri,280
+LBN,Leukaemia,92
+LBY,Breast,259
+LBY,Lung,77
+LBY,Colorectum,235
+LBY,Prostate,131
+LBY,Stomach,93
+LBY,Liver,278
+LBY,Cervix uteri,201
+LBY,Leukaemia,256
+LKA,Breast,183
+LKA,Lung,543
+LKA,Colorectum,265
+LKA,Prostate,421
+LKA,Stomach,632
+LKA,Liver,302
+LKA,Cervix uteri,871
+LKA,Leukaemia,368
+LSO,Breast,30
+LSO,Lung,32
+LSO,Colorectum,55
+LSO,Prostate,43
+LSO,Stomach,84
+LSO,Liver,22
+LSO,Cervix uteri,42
+LSO,Leukaemia,54
+MAR,Breast,713
+MAR,Lung,570
+MAR,Colorectum,1261
+MAR,Prostate,1635
+MAR,Stomach,664
+MAR,Liver,474
+MAR,Cervix uteri,490
+MAR,Leukaemia,842
+MDA,Breast,47
+MDA,Lung,59
+MDA,Colorectum,22
+MDA,Prostate,30
+MDA,Stomach,15
+MDA,Liver,99
+MDA,Cervix uteri,15
+MDA,Leukaemia,105
+MDG,Breast,1115
+MDG,Lung,643
+MDG,Colorectum,330
+MDG,Prostate,219
+MDG,Stomach,500
+MDG,Liver,210
+MDG,Cervix uteri,822
+MDG,Leukaemia,430
+MEX,Breast,2665
+MEX,Lung,4330
+MEX,Colorectum,1990
+MEX,Prostate,5215
+MEX,Stomach,1634
+MEX,Liver,4289
+MEX,Cervix uteri,3196
+MEX,Leukaemia,2043
+MLI,Breast,307
+MLI,Lung,272
+MLI,Colorectum,145
+MLI,Prostate,207
+MLI,Stomach,1019
+MLI,Liver,73
+MLI,Cervix uteri,309
+MLI,Leukaemia,168
+MMR,Breast,219
+MMR,Lung,1885
+MMR,Colorectum,2183
+MMR,Prostate,1303
+MMR,Stomach,2261
+MMR,Liver,1013
+MMR,Cervix uteri,689
+MMR,Leukaemia,1127
+MOZ,Breast,778
+MOZ,Lung,308
+MOZ,Colorectum,446
+MOZ,Prostate,524
+MOZ,Stomach,672
+MOZ,Liver,1064
+MOZ,Cervix uteri,1082
+MOZ,Leukaemia,640
+MRT,Breast,68
+MRT,Lung,195
+MRT,Colorectum,16
+MRT,Prostate,126
+MRT,Stomach,117
+MRT,Liver,32
+MRT,Cervix uteri,46
+MRT,Leukaemia,96
+MWI,Breast,277
+MWI,Lung,220
+MWI,Colorectum,300
+MWI,Prostate,120
+MWI,Stomach,432
+MWI,Liver,267
+MWI,Cervix uteri,858
+MWI,Leukaemia,273
+MYS,Breast,486
+MYS,Lung,436
+MYS,Colorectum,1555
+MYS,Prostate,421
+MYS,Stomach,817
+MYS,Liver,1533
+MYS,Cervix uteri,1312
+MYS,Leukaemia,1109
+NAM,Breast,62
+NAM,Lung,24
+NAM,Colorectum,30
+NAM,Prostate,48
+NAM,Stomach,27
+NAM,Liver,53
+NAM,Cervix uteri,33
+NAM,Leukaemia,55
+NER,Breast,553
+NER,Lung,399
+NER,Colorectum,319
+NER,Prostate,324
+NER,Stomach,778
+NER,Liver,1349
+NER,Cervix uteri,1174
+NER,Leukaemia,1169
+NGA,Breast,2216
+NGA,Lung,7949
+NGA,Colorectum,7881
+NGA,Prostate,5085
+NGA,Stomach,8625
+NGA,Liver,3716
+NGA,Cervix uteri,7892
+NGA,Leukaemia,1369
+NIC,Breast,184
+NIC,Lung,133
+NIC,Colorectum,150
+NIC,Prostate,25
+NIC,Stomach,103
+NIC,Liver,42
+NIC,Cervix uteri,166
+NIC,Leukaemia,26
+PAK,Breast,8829
+PAK,Lung,3840
+PAK,Colorectum,1339
+PAK,Prostate,9408
+PAK,Stomach,5098
+PAK,Liver,8233
+PAK,Cervix uteri,7135
+PAK,Leukaemia,6614
+PAN,Breast,216
+PAN,Lung,177
+PAN,Colorectum,117
+PAN,Prostate,72
+PAN,Stomach,137
+PAN,Liver,84
+PAN,Cervix uteri,203
+PAN,Leukaemia,48
+PER,Breast,1029
+PER,Lung,305
+PER,Colorectum,373
+PER,Prostate,251
+PER,Stomach,1453
+PER,Liver,1269
+PER,Cervix uteri,845
+PER,Leukaemia,786
+PHL,Breast,5358
+PHL,Lung,2395
+PHL,Colorectum,1318
+PHL,Prostate,2655
+PHL,Stomach,4016
+PHL,Liver,1439
+PHL,Cervix uteri,5223
+PHL,Leukaemia,2197
+POL,Breast,1155
+POL,Lung,1660
+POL,Colorectum,2090
+POL,Prostate,1133
+POL,Stomach,1134
+POL,Liver,937
+POL,Cervix uteri,690
+POL,Leukaemia,446
+PRK,Breast,399
+PRK,Lung,106
+PRK,Colorectum,527
+PRK,Prostate,471
+PRK,Stomach,681
+PRK,Liver,737
+PRK,Cervix uteri,657
+PRK,Leukaemia,770
+PSE,Breast,151
+PSE,Lung,246
+PSE,Colorectum,27
+PSE,Prostate,131
+PSE,Stomach,26
+PSE,Liver,175
+PSE,Cervix uteri,127
+PSE,Leukaemia,87
+ROU,Breast,780
+ROU,Lung,470
+ROU,Colorectum,505
+ROU,Prostate,369
+ROU,Stomach,409
+ROU,Liver,284
+ROU,Cervix uteri,205
+ROU,Leukaemia,553
+RWA,Breast,575
+RWA,Lung,179
+RWA,Colorectum,287
+RWA,Prostate,201
+RWA,Stomach,241
+RWA,Liver,224
+RWA,Cervix uteri,352
+RWA,Leukaemia,166
+SDN,Breast,1355
+SDN,Lung,1334
+SDN,Colorectum,1531
+SDN,Prostate,734
+SDN,Stomach,1158
+SDN,Liver,422
+SDN,Cervix uteri,2120
+SDN,Leukaemia,2638
+SEN,Breast,271
+SEN,Lung,465
+SEN,Colorectum,389
+SEN,Prostate,328
+SEN,Stomach,188
+SEN,Liver,235
+SEN,Cervix uteri,687
+SEN,Leukaemia,459
+SLV,Breast,65
+SLV,Lung,124
+SLV,Colorectum,64
+SLV,Prostate,114
+SLV,Stomach,127
+SLV,Liver,116
+SLV,Cervix uteri,195
+SLV,Leukaemia,42
+SOM,Breast,514
+SOM,Lung,732
+SOM,Colorectum,251
+SOM,Prostate,144
+SOM,Stomach,118
+SOM,Liver,148
+SOM,Cervix uteri,478
+SOM,Leukaemia,292
+SSD,Breast,167
+SSD,Lung,380
+SSD,Colorectum,33
+SSD,Prostate,222
+SSD,Stomach,73
+SSD,Liver,539
+SSD,Cervix uteri,235
+SSD,Leukaemia,119
+SVK,Breast,53
+SVK,Lung,106
+SVK,Colorectum,70
+SVK,Prostate,63
+SVK,Stomach,42
+SVK,Liver,38
+SVK,Cervix uteri,23
+SVK,Leukaemia,162
+SWZ,Breast,21
+SWZ,Lung,23
+SWZ,Colorectum,20
+SWZ,Prostate,34
+SWZ,Stomach,43
+SWZ,Liver,43
+SWZ,Cervix uteri,35
+SWZ,Leukaemia,37
+SYR,Breast,531
+SYR,Lung,435
+SYR,Colorectum,863
+SYR,Prostate,236
+SYR,Stomach,293
+SYR,Liver,259
+SYR,Cervix uteri,354
+SYR,Leukaemia,330
+TCD,Breast,312
+TCD,Lung,135
+TCD,Colorectum,472
+TCD,Prostate,552
+TCD,Stomach,591
+TCD,Liver,93
+TCD,Cervix uteri,271
+TCD,Leukaemia,333
+THA,Breast,1420
+THA,Lung,2948
+THA,Colorectum,1567
+THA,Prostate,1019
+THA,Stomach,1077
+THA,Liver,711
+THA,Cervix uteri,1125
+THA,Leukaemia,2243
+TON,Breast,1
+TON,Lung,4
+TON,Colorectum,2
+TON,Prostate,3
+TON,Stomach,3
+TON,Liver,3
+TON,Cervix uteri,2
+TON,Leukaemia,0
+TTO,Breast,13
+TTO,Lung,4
+TTO,Colorectum,8
+TTO,Prostate,26
+TTO,Stomach,33
+TTO,Liver,59
+TTO,Cervix uteri,63
+TTO,Leukaemia,27
+TUN,Breast,174
+TUN,Lung,121
+TUN,Colorectum,541
+TUN,Prostate,276
+TUN,Stomach,239
+TUN,Liver,585
+TUN,Cervix uteri,87
+TUN,Leukaemia,160
+TUR,Breast,2488
+TUR,Lung,2753
+TUR,Colorectum,885
+TUR,Prostate,3381
+TUR,Stomach,1148
+TUR,Liver,1466
+TUR,Cervix uteri,3767
+TUR,Leukaemia,862
+TZA,Breast,1614
+TZA,Lung,932
+TZA,Colorectum,475
+TZA,Prostate,2746
+TZA,Stomach,1854
+TZA,Liver,1314
+TZA,Cervix uteri,2437
+TZA,Leukaemia,722
+UGA,Breast,1189
+UGA,Lung,2341
+UGA,Colorectum,439
+UGA,Prostate,196
+UGA,Stomach,251
+UGA,Liver,1712
+UGA,Cervix uteri,1099
+UGA,Leukaemia,822
+UKR,Breast,1779
+UKR,Lung,216
+UKR,Colorectum,1208
+UKR,Prostate,1313
+UKR,Stomach,271
+UKR,Liver,1789
+UKR,Cervix uteri,1493
+UKR,Leukaemia,420
+VEN,Breast,1317
+VEN,Lung,628
+VEN,Colorectum,707
+VEN,Prostate,753
+VEN,Stomach,1279
+VEN,Liver,981
+VEN,Cervix uteri,790
+VEN,Leukaemia,530
+YEM,Breast,360
+YEM,Lung,605
+YEM,Colorectum,789
+YEM,Prostate,779
+YEM,Stomach,315
+YEM,Liver,361
+YEM,Cervix uteri,659
+YEM,Leukaemia,1425
+ZMB,Breast,328
+ZMB,Lung,394
+ZMB,Colorectum,225
+ZMB,Prostate,313
+ZMB,Stomach,336
+ZMB,Liver,197
+ZMB,Cervix uteri,658
+ZMB,Leukaemia,682
+ZWE,Breast,358
+ZWE,Lung,115
+ZWE,Colorectum,193
+ZWE,Prostate,185
+ZWE,Stomach,111
+ZWE,Liver,258
+ZWE,Cervix uteri,225
+ZWE,Leukaemia,435
