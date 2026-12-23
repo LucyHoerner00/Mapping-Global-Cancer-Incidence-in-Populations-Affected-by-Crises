@@ -1,0 +1,342 @@
+---
+title: "Step 1: harmonisation of the monthly INFORM Severity files, 2022"
+author: "Lucy Hoerner"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    theme: flatly
+    number_sections: true
+---
+
+# Overview
+
+This is the first of two documents. It uses only the public INFORM Severity files for 2022 (monthly severity files and indicator files),
+which are included in `data/`, and no GLOBOCAN data. It reads the 12 monthly files, checks and cleans them, and classifies each crisis
+(direct crisis or host of displaced people, country-level row, driver groups).
+
+**Output.** `output/inform_harmonised.RData` (the harmonised INFORM tables). The second document, `02_main_analysis.Rmd`, loads this file.
+
+# Setup
+
+```{r setup}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+```{r packages}
+library(readxl)
+library(dplyr)
+library(tidyr)
+library(purrr)
+library(readr)
+library(stringr)
+library(knitr)
+```
+
+## Project paths and file names
+
+```{r paths}
+# all input files are in the project folder (the folder of this file); results go to output/
+out_dir <- "output"
+dir.create(out_dir, showWarnings = FALSE)
+in_file <- function(f) f
+
+# read the 12 monthly severity files; "x" = no value
+month_levels <- c("january","february","march","april","may","june",
+                  "july","august","september","october","november","december")
+
+severity_files <- c(
+  january = "Severity_jan.xlsx",  february = "Severity_feb.xlsx", march    = "Severity_march.xlsx",
+  april   = "Severity_apr.xlsx",  may      = "Severity_may.xlsx", june     = "Severity_june.xlsx",
+  july    = "Severity_july.xlsx", august   = "Severity_aug.xlsx", september = "Severity_sept.xlsx",
+  october = "Severity_oct.xlsx",  november = "Severity_nov.xlsx", december = "Severity_dec.xlsx"
+)
+
+#monthly INFORM files: including absolute count data such as number of people living in affected area
+# Rename to match the names of the downloaded files.
+inform_files <- c(
+  january = "inform_jan.xlsx",  february = "inform_feb.xlsx", march    = "inform_march.xlsx",
+  april   = "inform_apr.xlsx",  may      = "inform_may.xlsx", june     = "inform_jun.xlsx",
+  july    = "inform_jul.xlsx", august   = "inform_aug.xlsx", september = "inform_sept.xlsx",
+  october = "inform_oct.xlsx",  november = "inform_nov.xlsx", december = "inform_dec.xlsx"
+)
+
+# Optional manual corrections of the host classification (columns: crisis_id, host_flag TRUE/FALSE)
+host_override_file <- "host_crisis_override.csv"
+```
+
+# Build the INFORM 2022 database
+
+## Severity, conditions, complexity
+
+```{r severity}
+
+# read the 12 monthly severity files; "x" = no value
+severity_raw <- map2_dfr(
+  severity_files, names(severity_files),
+  ~ read_excel(in_file(.x)) %>%
+    mutate(
+      severity   = as.numeric(na_if(as.character(severity),   "x")),
+      conditions = as.numeric(na_if(as.character(conditions), "x")),
+      complexity = as.numeric(na_if(as.character(complexity), "x")),
+      month = .y, year = 2022
+    )
+)
+
+# India has no complete severity index in INFORM: it is left out of the severity tables only;
+# its indicator rows stay in inform_all (used for the India scenario in step 2)
+severity_raw <- severity_raw %>%
+  mutate(complete_index = !is.na(severity) & !is.na(conditions) & !is.na(complexity)) %>%
+  filter(iso3 != "IND")                       
+
+# keep only crisis-months with all three indices
+INFORM_2022_complete <- severity_raw %>% filter(complete_index)
+
+# average severity, conditions and complexity per crisis over the months with complete indices
+INFORM_2022 <- INFORM_2022_complete %>%
+  group_by(crisis_id, iso3) %>%                 
+  summarise(
+    country_label = first(country_label),
+    crisis  = first(crisis),
+    drivers = paste(sort(unique(na.omit(drivers))), collapse = "; "),
+    severity = mean(severity), conditions = mean(conditions), complexity = mean(complexity),
+    n_months_severity = n(), .groups = "drop"
+  ) %>%
+  mutate(country_label = if_else(iso3 == "TUR", "Türkiye", country_label))
+
+cat("Crises with complete severity:", n_distinct(INFORM_2022$crisis_id), "\n")
+
+# checks: country codes and labels are consistent across months (everything is keyed on iso3; labels are for display only)
+cat("Rows in severity files without iso3 (must be 0):", sum(is.na(severity_raw$iso3) | severity_raw$iso3 == ""), "\n")
+cat("Crisis IDs with more than one iso3 across months (must be 0):",
+    sum(severity_raw %>% distinct(crisis_id, iso3) %>% count(crisis_id) %>% pull(n) > 1), "\n")
+cat("Countries (iso3) written with more than one label across months:\n")
+severity_raw %>% distinct(iso3, country_label) %>% count(iso3) %>% filter(n > 1) %>%
+  left_join(severity_raw %>% distinct(iso3, country_label) %>% group_by(iso3) %>%
+              summarise(labels = paste(country_label, collapse = " | ")), by = "iso3") %>% kable()
+```
+
+## Read the new absolute-count files
+
+Each file has one row per crisis; "x" means "no value".
+
+```{r read-inform}
+
+# read the 12 monthly indicator files (absolute numbers, e.g. people living in the affected area):
+# units row, blank rows and regional (REG) rows are dropped; "x" becomes missing
+# columns are found by pattern, so small changes in the header spelling do not matter
+col_patterns <- c(
+  crisis        = "^crisis$",
+  inform_type   = "type of crisis|^type",
+  crisis_id     = "crisis id",
+  country_label = "^country$",
+  iso3          = "^iso3$",
+  area_km2      = "landmass",
+  pop_area      = "people living in the affected area",
+  affected      = "total # of people affected by the crisis",
+  displaced     = "displaced people",
+  fatalities    = "fatalities",
+  lvl1 = "\\(level 1\\)", lvl2 = "\\(level 2\\)", lvl3 = "\\(level 3\\)",
+  lvl4 = "\\(level 4\\)", lvl5 = "\\(level 5\\)"
+)
+
+# Oct-Dec files have a DRIVERS column instead of TYPE OF CRISIS: inform_type is optional
+
+read_inform_month <- function(file, month) {
+  raw <- read_excel(in_file(file), col_types = "text")
+  nm  <- str_to_lower(names(raw))
+  idx <- map_int(col_patterns, ~ { i <- which(str_detect(nm, .x))[1]; ifelse(is.na(i), NA_integer_, i) })
+  required_missing <- setdiff(names(idx)[is.na(idx)], "inform_type")
+  if (length(required_missing) > 0) stop("Columns not found in ", file, ": ", paste(required_missing, collapse = ", "))
+  out <- raw[, idx[!is.na(idx)]]; names(out) <- names(idx)[!is.na(idx)]
+  if (!"inform_type" %in% names(out)) out$inform_type <- NA_character_
+  out %>%
+    filter(!is.na(crisis_id), str_detect(crisis_id, "^[A-Z]{3}[0-9]{3}$"), !str_detect(crisis_id, "^REG")) %>%   # drops units row, blank rows and regional REG rows
+    mutate(across(c(area_km2, pop_area, affected, displaced, fatalities, lvl1, lvl2, lvl3, lvl4, lvl5), ~ suppressWarnings(as.numeric(na_if(.x, "x")))),
+           month = month)
+}
+
+inform_all <- map2_dfr(inform_files, names(inform_files), read_inform_month) %>%
+  mutate(month = factor(month, levels = month_levels))
+
+cat("Crisis-month rows:", nrow(inform_all), " | crises:", n_distinct(inform_all$crisis_id),
+    " | countries:", n_distinct(inform_all$iso3), "\n")
+```
+
+Regional rows (`REG###`) cover several countries in one row and are listed here, but not used (no country allocation possible).
+
+```{r regional}
+# count the regional multi-country crises that are excluded (their numbers cannot be assigned to a country)
+read_regional <- function(file, month) {
+  raw <- read_excel(in_file(file), col_types = "text")
+  nm  <- str_to_lower(names(raw)); i <- which(str_detect(nm, "crisis id"))[1]
+  raw %>% filter(str_detect(.[[i]], "^REG")) %>% mutate(month = month)
+}
+regional_rows <- map2_dfr(inform_files, names(inform_files), read_regional)
+if (nrow(regional_rows) > 0) {
+  cat("Regional (multi-country) crisis rows excluded:", n_distinct(regional_rows[[which(str_detect(str_to_lower(names(regional_rows)), "crisis id"))[1]]]), "crises\n")
+}
+```
+
+## Data-quality checks and cleaning
+
+```{r clean-inform}
+
+# flag double entries (identical numbers under two crisis IDs in the same month, e.g. YEM001 / YEM002) and rows where people affected exceed people living in the area
+
+inform_all <- inform_all %>%
+  group_by(month) %>%
+  mutate(
+    dup_row = !is.na(affected) & duplicated(paste(iso3, pop_area, affected, displaced))   
+  ) %>% ungroup() %>%
+  mutate(
+    affected_gt_area = !is.na(affected) & !is.na(pop_area) & affected > pop_area
+  )
+
+# summary table of the data-quality problems found
+quality <- tibble(
+  check = c("duplicate rows removed", "affected > people living in area (capped at area population)",
+            "affected missing ('x'/blank)", "area > 2 million km2 (check typo)"),
+  n_rows = c(sum(inform_all$dup_row), sum(inform_all$affected_gt_area),
+             sum(is.na(inform_all$affected)), sum(inform_all$area_km2 > 2e6, na.rm = TRUE))
+)
+kable(quality)
+
+inform_all %>% filter(dup_row | affected_gt_area | area_km2 > 2e6) %>%
+  select(month, crisis_id, iso3, area_km2, pop_area, affected, dup_row, affected_gt_area) %>%
+  kable()
+
+```
+
+Check what the five humanitarian-condition levels add up to (differs by file; read the INFORM codebook before interpreting):
+
+```{r level-check}
+# check whether the five humanitarian-condition levels add up to the people living in the area or to the people affected
+inform_all %>%
+  mutate(sum_l1_5 = lvl1 + lvl2 + lvl3 + lvl4 + lvl5, sum_l2_5 = lvl2 + lvl3 + lvl4 + lvl5) %>%
+  summarise(
+    n = sum(!is.na(sum_l1_5) & !is.na(affected) & !is.na(pop_area)),
+    l1_5_equals_area     = mean(abs(sum_l1_5 - pop_area) <= 0.02 * pop_area, na.rm = TRUE),
+    l1_5_equals_affected = mean(abs(sum_l1_5 - affected) <= 0.02 * affected, na.rm = TRUE),
+    l2_5_equals_affected = mean(abs(sum_l2_5 - affected) <= 0.02 * affected, na.rm = TRUE)
+  ) %>% kable()
+```
+
+## Classify direct vs host crises
+
+
+```{r host}
+
+# assign each crisis to driver groups (drivers column and crisis name) and flag host crises and country-level rows
+
+# driver groups: one rule table, applied to the drivers column and the crisis name
+group_rules <- tribble(
+  ~group,                        ~rx,
+  "Armed conflict and violence", "conflict|violence",
+  "Displacement",                "displacement|refugee|migration|migrant|influx",
+  "Natural hazards",             "flood|drought|earthquake|cyclone|volcan|heat|cold|landslide|wildfire",
+  "Political and economic",      "political|economic",
+  "Epidemic",                    "epidemic",
+  "Technological disaster",      "tecnolog|technolog",     # INFORM spells it "Tecnological Disaster"
+  "Food security",               "food",
+  "Other seasonal event",        "seasonal")
+
+#every group one text matches; NA if none (e.g. "Complex crisis", "Multiple crises country", "0")
+text_to_groups <- function(x) {      
+  t <- str_to_lower(str_trim(x))
+  g <- group_rules$group[map_lgl(group_rules$rx, ~ str_detect(t, .x))]
+  if (length(g) == 0) NA_character_ else g
+}
+map_driver_group <- function(tok) {  
+  out <- map_chr(tok, ~ paste(na.omit(text_to_groups(.x)), collapse = "; "))
+  if_else(out == "", NA_character_, out)
+}
+
+#check all unique entries of the drivers column, the groups they map to, and how often they occur
+severity_raw %>% filter(!is.na(drivers)) %>% mutate(month_no = match(month, month_levels)) %>%
+  separate_rows(drivers, sep = ",") %>% mutate(driver = str_trim(drivers)) %>% filter(driver != "") %>%
+  group_by(driver) %>%
+  summarise(rows = n(), crisis_ids = n_distinct(crisis_id), countries = n_distinct(iso3),
+            first_month = month_levels[min(month_no)], last_month = month_levels[max(month_no)], .groups = "drop") %>%
+  mutate(group = map_driver_group(driver)) %>%
+  arrange(is.na(group), group, desc(rows)) %>% kable()     
+
+#most recent description of every crisis ID (only used for the format checks later)
+crisis_desc_all <- severity_raw %>%
+  mutate(month = factor(month, levels = month_levels)) %>%
+  filter(!is.na(drivers)) %>% arrange(crisis_id, month) %>%
+  group_by(crisis_id, iso3) %>%
+  summarise(first_month = as.character(first(month)), last_month = as.character(last(month)),
+            description = last(drivers), .groups = "drop")
+
+#groups of every crisis ID from both columns, all months: the entries of the drivers column and the crisis name
+crisis_text <- bind_rows(
+  severity_raw %>% filter(!is.na(drivers)) %>% distinct(crisis_id, text = drivers) %>% separate_rows(text, sep = ","),
+  severity_raw %>% distinct(crisis_id, text = crisis)) %>%
+  mutate(text = str_trim(text)) %>% filter(!is.na(text), text != "")
+crisis_groups_drv <- crisis_text %>% mutate(group = map(text, text_to_groups)) %>% unnest(group) %>%
+  filter(!is.na(group)) %>% distinct(crisis_id, group)
+
+# host crisis IDs: INFORM's own tag "International displacement" in any month, or a crisis whose groups are only "Displacement"
+host_ids_from_drivers <- union(
+  severity_raw %>% filter(str_detect(str_to_lower(coalesce(drivers, "")), "international displacement")) %>% distinct(crisis_id) %>% pull(crisis_id),
+  crisis_groups_drv %>% group_by(crisis_id) %>% filter(all(group == "Displacement")) %>% distinct(crisis_id) %>% pull(crisis_id))
+
+# one row per crisis: host flag from the drivers and from the crisis name; country-level rows ("Complex crisis in ...", "Multiple crises in ...")
+# collect the numbers of several crises in one country
+crisis_list <- inform_all %>%
+  group_by(crisis_id, iso3) %>%                 
+  summarise(country_label = first(country_label), crisis = first(crisis), inform_type = first(inform_type), .groups = "drop") %>%
+  mutate(
+    host_driver = crisis_id %in% host_ids_from_drivers,
+    host_name   = str_detect(str_to_lower(coalesce(crisis, "")), "refugee|influx|migrant|arrival|\\bhost\\b|mixed migration|international displacement|displacement (in|from)"),
+    host_flag   = host_driver | host_name,
+    country_row = str_detect(str_to_lower(coalesce(crisis, "")), "^(complex|multiple|mutliple|country level)"))
+
+# optional manual correction of the host flag
+if (file.exists(in_file(host_override_file))) {
+  ov <- read_csv(in_file(host_override_file), show_col_types = FALSE)
+  crisis_list <- crisis_list %>%
+    left_join(ov %>% select(crisis_id, host_override = host_flag), by = "crisis_id") %>%
+    mutate(host_flag = coalesce(host_override, host_flag)) %>% select(-host_override)
+}
+
+# check tables: host crises, crises where the two host rules disagree, country-level rows
+crisis_list %>% filter(host_flag) %>% select(crisis_id, iso3, crisis, host_driver, host_name) %>% kable()   
+crisis_list %>% filter(host_driver != host_name) %>% kable()   
+cat("Crisis IDs listed more than once in crisis_list (must be 0):", sum(duplicated(crisis_list$crisis_id)), "\n")
+n_before <- nrow(inform_all)
+inform_all <- inform_all %>% left_join(crisis_list %>% select(crisis_id, host_flag, country_row), by = "crisis_id")
+cat("Rows added by the join (must be 0):", nrow(inform_all) - n_before, "\n")
+crisis_list %>% filter(country_row) %>% select(crisis_id, iso3, crisis) %>% kable()   
+
+# groups of every listed crisis ID: drivers column + crisis name (also for IDs without a severity row) + host-name fallback
+crisis_groups <- bind_rows(
+    crisis_groups_drv,
+    crisis_list %>% filter(!is.na(crisis)) %>% distinct(crisis_id, text = crisis) %>%
+      mutate(group = map(text, text_to_groups)) %>% unnest(group) %>% filter(!is.na(group)) %>% select(crisis_id, group),
+    crisis_list %>% filter(host_name) %>% transmute(crisis_id, group = "Displacement")) %>%
+  distinct() %>% inner_join(crisis_list %>% select(crisis_id, iso3, country_row), by = "crisis_id")
+
+#check: what the other months and the crisis name add compared with the most recent drivers only
+latest_groups <- crisis_desc_all %>% separate_rows(description, sep = ",") %>%
+  mutate(group = map(description, text_to_groups)) %>% unnest(group) %>% filter(!is.na(group)) %>% distinct(crisis_id, group)
+crisis_groups %>% anti_join(latest_groups, by = c("crisis_id", "group")) %>%
+  left_join(crisis_list %>% select(crisis_id, crisis), by = "crisis_id") %>% arrange(iso3) %>% kable()
+```
+
+# Save the harmonised tables for the main analysis
+```{r save}
+save(severity_raw, INFORM_2022_complete, INFORM_2022, inform_all, crisis_list, crisis_groups, crisis_desc_all,
+     group_rules, text_to_groups, map_driver_group, col_patterns,
+     file = file.path(out_dir, "inform_harmonised.RData"))
+cat("Saved:", file.path(out_dir, "inform_harmonised.RData"), "\n")
+```
+
+# Session info
+
+```{r session}
+sessionInfo()
+```

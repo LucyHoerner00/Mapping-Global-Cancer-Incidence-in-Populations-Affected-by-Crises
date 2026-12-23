@@ -1,0 +1,2150 @@
+---
+title: "Global cancer incidence in populations affected by crises, 2022"
+author: "Lucy Hoerner"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    theme: flatly
+    number_sections: true
+---
+
+# Overview
+
+This rmd combines GLOBOCAN 2022 cancer incidence estimates with the monthly INFORM Severity Index 2022 and estimates the number of new cancer cases among people living in crisis-affected areas.
+
+**Method in one line.** For each country, the exposure weight is the mean over the months with a crisis of
+(people living in the affected area / national population), capped at 1. Crisis-affected cancer cases = GLOBOCAN cases x exposure weight.
+This is an exposure-weighted estimate under the assumption that people in affected areas have the national average incidence; it is not a count of observed cases. The alternative definition (people affected / national population), the 12-month mean,
+host-only countries set to zero and the inclusion of India are calculated as sensitivity analyses.
+
+**Uncertainty.** 95% uncertainty intervals follow the GLOBOCAN 2022 rule for groups of countries (Annex D). They reflect GLOBOCAN
+uncertainty only.
+
+**Inputs (see README).** Included in the repository: the monthly INFORM Severity files and indicator files for 2022. Not included: the
+GLOBOCAN 2022, HDI and World Bank income files. These are not available in the form used here, but the data themselves can be retrieved from GLOBOCAN (Global Cancer Observatory), UNDP and the World Bank (sources in the README).
+
+**How to run.** Open the project folder, check the file names in the chunk `paths`, and knit the document, or run the chunks in order.
+
+# Setup
+
+```{r setup}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+```{r packages}
+library(readxl)
+library(dplyr)
+library(tidyr)
+library(readr)
+library(purrr)
+library(stringr)
+library(scales)
+library(knitr)
+```
+
+## Project paths and file names
+
+```{r paths}
+
+# project folder = the folder of this file (when knitting) or the working directory
+if (!exists("project_dir")) project_dir <- normalizePath(getwd())
+
+out_dir  <- file.path(project_dir, "output")
+dir.create(out_dir, showWarnings = FALSE)
+knitr::opts_knit$set(root.dir = out_dir)
+setwd(out_dir)
+in_file <- function(f) file.path(project_dir, f)
+
+# monthly INFORM severity files
+month_levels <- c("january","february","march","april","may","june",
+                  "july","august","september","october","november","december")
+
+severity_files <- c(
+  january = "Severity_jan.xlsx",  february = "Severity_feb.xlsx", march    = "Severity_march.xlsx",
+  april   = "Severity_apr.xlsx",  may      = "Severity_may.xlsx", june     = "Severity_june.xlsx",
+  july    = "Severity_july.xlsx", august   = "Severity_aug.xlsx", september = "Severity_sept.xlsx",
+  october = "Severity_oct.xlsx",  november = "Severity_nov.xlsx", december = "Severity_dec.xlsx")
+
+# monthly INFORM indicator files (absolute counts), renamed
+inform_files <- c(
+  january = "inform_jan.xlsx",  february = "inform_feb.xlsx", march    = "inform_march.xlsx",
+  april   = "inform_apr.xlsx",  may      = "inform_may.xlsx", june     = "inform_jun.xlsx",
+  july    = "inform_jul.xlsx", august   = "inform_aug.xlsx", september = "inform_sept.xlsx",
+  october = "inform_oct.xlsx",  november = "inform_nov.xlsx", december = "inform_dec.xlsx")
+
+# national population (denominator)
+pop_file <- "population.csv"
+
+# Countries whose only INFORM crisis is the hosting of displaced people (crisis name: Displacement from in), but whose drivers also list e.g. Conflict (the conflict is in the origin country), the automatic rule would label them "mixed".
+# They are labelled "host only" manually
+host_only_manual <- c("MDA", "HUN", "POL", "ROU", "SVK")
+
+# Matching of the absolute count files to the severity files by crisis_id and month.
+restrict_to_severity_crises <- TRUE
+restrict_to_complete_severity_months <- TRUE
+
+# Definition of the main exposure weight (both are always calculated; one is main, the other sensitivity analysis)
+# area: people living in the affected area / national population   
+# affected: people affected (absolute number) / national population
+# Crisis type (single / multiple / complex): TRUE = use the crisis name and the INFORM drivers column
+classify_by_drivers <- TRUE
+
+main_weight_definition <- "area"
+main_value <- if (main_weight_definition == "area") "area_use" else "affected_use"
+alt_value  <- if (main_weight_definition == "area") "affected_use" else "area_use"
+main_label <- if (main_weight_definition == "area") "people living in affected area / national population" else "people affected / national population"
+alt_label  <- if (main_weight_definition == "area") "people affected / national population" else "people living in affected area / national population"
+```
+
+
+
+# Harmonised INFORM data
+
+The monthly INFORM files were read, checked and classified in `01_inform_harmonisation.Rmd`
+
+```{r load-inform}
+
+project_dir <- "C:/Users/hornerl/OneDrive - International Agency for Research on Cancer/Documents/PhD/nature medicine/github"
+out_dir <- file.path(project_dir, "output")
+setwd(out_dir)
+file.exists("inform_harmonised.RData")
+
+if (!file.exists("inform_harmonised.RData")) stop("Run 01_inform_harmonisation.Rmd first (it creates output/inform_harmonised.RData).")
+load("inform_harmonised.RData")
+cat("Crisis-month rows:", nrow(inform_all), " | crises:", n_distinct(inform_all$crisis_id), " | countries:", n_distinct(inform_all$iso3), "\n")
+```
+
+
+## National population
+
+```{r population}
+# stop if the GLOBOCAN population file is missing
+if (!file.exists(in_file(pop_file))) stop("Please add ", in_file(pop_file), " (GLOBOCAN population download).")
+GCO_country_info <- read_excel(in_file("GCO_country_info.xlsx"))
+
+#national pop, both sexes and all age groups summed
+pop_national <- read_csv(in_file(pop_file), show_col_types = FALSE) %>%
+  filter(sex == 0) %>%
+  mutate(population = rowSums(across(starts_with("age")), na.rm = TRUE)) %>%
+  select(country_code, population) %>%
+#add iso3
+  left_join(GCO_country_info %>% distinct(country_code, .keep_all = TRUE) %>% select(country_code, iso3 = country_iso3),
+            by = "country_code") %>%
+  filter(!is.na(iso3)) %>%
+  distinct(iso3, .keep_all = TRUE) %>%
+  select(iso3, population)
+
+#check countries and population
+cat("Countries with population:", nrow(pop_national), " | world total (billion):",
+    round(sum(pop_national$population) / 1e9, 2), "\n") 
+
+missing_pop <- setdiff(unique(inform_all$iso3), pop_national$iso3)
+if (length(missing_pop) > 0) warning("No population for: ", paste(missing_pop, collapse = ", "))
+```
+
+
+
+## Crisis-month panel
+
+Missing numbers are never filled in: only reported numbers are used (the only edit is the cap where affected > people living in the area). A month in which a crisis is listed but reports no number of affected people
+
+
+```{r panel}
+#inform rows macthed to the severity files and national population
+panel <- inform_all %>%
+  filter(!dup_row) %>%
+  { if (restrict_to_severity_crises) filter(., crisis_id %in% INFORM_2022$crisis_id | iso3 == "IND") else . } %>%
+  mutate(sev_complete = (paste(crisis_id, month) %in% paste(INFORM_2022_complete$crisis_id, INFORM_2022_complete$month)) | iso3 == "IND") %>%   
+  mutate(affected_use = if_else(affected_gt_area, pop_area, affected),   
+         area_use     = pop_area) %>%   
+  left_join(pop_national, by = "iso3")
+
+#crises without any number (no weight)
+unquantified <- panel %>% group_by(crisis_id, iso3) %>%
+  summarise(all_na = all(is.na(.data[[main_value]])), .groups = "drop") %>% filter(all_na)
+cat("Crises without any reported number of affected people:", nrow(unquantified), "\n")
+kable(unquantified)
+
+
+# After the restriction to the severity set and complete months, there should be at most one row per country and month
+multi <- panel %>% filter(sev_complete, iso3 != "IND") %>% count(iso3, month) %>% filter(n > 1)
+cat("Country-months with more than one crisis after matching to the severity files:", nrow(multi), "\n")
+kable(multi)   
+stopifnot(nrow(multi) == 0)   
+
+# country-months in which the severity files list a crisis (complete indices); used to detect missing rows in the indicator files
+sev_cm <- INFORM_2022_complete %>% distinct(iso3, month) %>%
+  mutate(month = factor(month, levels = month_levels), sev_listed = TRUE)
+```
+
+## Missing data
+
+1. Months without a crisis listed: not part of the main (active-months) average; weight 0 in the 12-month sensitivity analysis.
+2. Months in which the crisis is listed, but the number of people living in the affected area is missing, or the severity indices are incomplete: left out of the average (not set to 0).
+3. Months in which the severity files list a crisis, but the indicator file has no row for it: left out
+4. National population missing: no weight for the country.
+
+```{r missing-data}
+pn <- panel %>% filter(iso3 != "IND")
+
+# status of every country-month (main weight)
+status_grid <- expand_grid(iso3 = unique(pn$iso3), month = factor(month_levels, levels = month_levels)) %>%
+  left_join(pn %>% group_by(iso3, month) %>%
+              summarise(n_rows = n(), n_sev_ok = sum(sev_complete),
+                        n_usable = sum(sev_complete & !is.na(area_use)), .groups = "drop"), by = c("iso3", "month")) %>%
+  left_join(sev_cm, by = c("iso3", "month")) %>%
+  mutate(across(c(n_rows, n_sev_ok, n_usable), ~ replace_na(.x, 0)), sev_listed = replace_na(sev_listed, FALSE),
+         status = case_when(
+           n_usable > 0                    ~ "usable",
+           n_rows == 0 & sev_listed        ~ "left out: crisis in severity file, no row in indicator file",
+           n_rows == 0                     ~ "no crisis listed (= 0)",
+           n_sev_ok > 0                    ~ "left out: people living in affected area missing",
+           TRUE                            ~ "left out: severity indices incomplete"))
+status_grid %>% count(status) %>% mutate(pct = round(n / sum(n) * 100, 1)) %>% kable()
+write_csv(status_grid, file.path(out_dir, "missing_data_country_month_status.csv"))
+
+```
+
+## Weight function and scenarios
+
+```{r weights}
+
+#exposure weight per country: mean over the months with a crisis 
+#value = column with the number of people per crisis-month
+#agg = how the months are combined; active = mean over months with a crisis (main); mean12 = duration adjusted; peak = highest monthly weight
+
+make_weight <- function(panel, value = main_value, agg = "active",
+                        complete_only = restrict_to_complete_severity_months) {
+  p_ <- panel %>% mutate(.val = .data[[value]], .ok = if (complete_only) sev_complete else TRUE)
+  cm <- p_ %>% group_by(iso3, month) %>%
+    summarise(n_listed = n(),                           
+              n_known  = sum(.ok & !is.na(.val)),       
+              v_cty    = suppressWarnings(max(.val[.ok & country_row], na.rm = TRUE)), v_one    = suppressWarnings(max(.val[.ok & !country_row], na.rm = TRUE)), .groups = "drop") %>%
+    mutate(across(c(v_cty, v_one), ~ if_else(is.finite(.x), .x, NA_real_)),
+           v = coalesce(v_cty, v_one))
+  
+#allcountries with the monthly weight  
+  grid <- expand_grid(iso3 = unique(panel$iso3), month = factor(month_levels, levels = month_levels)) %>%
+    left_join(cm, by = c("iso3", "month")) %>%
+    mutate(across(c(n_listed, n_known, v), ~ replace_na(.x, 0))) %>%      
+    left_join(pop_national, by = "iso3") %>%
+    left_join(sev_cm, by = c("iso3", "month")) %>%
+    mutate(w = pmin(v / population, 1),                                   
+           w = if_else(n_listed > 0 & n_known == 0, NA_real_, w),
+           w = if_else(complete_only & n_listed == 0 & coalesce(sev_listed, FALSE), NA_real_, w))
+
+#combine months into one weight per country   
+  grid %>% group_by(iso3) %>%
+    summarise(w = if (all(is.na(w))) NA_real_ else         
+                  if (agg == "mean12") mean(w, na.rm = TRUE) else
+                  if (agg == "peak")   max(w, na.rm = TRUE) else
+                  if (any(w > 0, na.rm = TRUE)) mean(w[w > 0], na.rm = TRUE) else 0, .groups = "drop") %>%
+    mutate(w = if_else(is.finite(w), w, NA_real_))
+}
+
+#main weight and sensitivity ones
+w_main      <- make_weight(panel)                                         %>% rename(exposure_weight    = w)
+w_peak      <- make_weight(panel, agg = "peak")                           %>% rename(w_peak_month       = w)
+w_mean12    <- make_weight(panel, agg = "mean12")                         %>% rename(w_mean12_months    = w)
+w_alt       <- make_weight(panel, value = alt_value)                      %>% rename(w_alt_definition   = w)
+
+# exposure type per country
+exposure_type <- crisis_list %>% group_by(iso3) %>% summarise(has_country_row = any(country_row), .groups = "drop") %>%
+  left_join(crisis_groups %>% group_by(iso3) %>%
+              summarise(has_displ = any(group == "Displacement"), has_other = any(group != "Displacement"), .groups = "drop"), by = "iso3") %>%
+  mutate(has_displ = coalesce(has_displ, FALSE), has_other = coalesce(has_other, FALSE),
+         exposure_type = case_when(!has_displ ~ "direct",
+                                   has_other | has_country_row ~ "mixed",
+                                   TRUE ~ "host only"),
+         exposure_type = if_else(iso3 %in% host_only_manual, "host only", exposure_type)) %>%
+  select(iso3, exposure_type)
+
+exposure_type %>% count(exposure_type) %>% kable()
+
+# countries where no crisis reports any number get NA, not 0
+quantified <- panel %>% group_by(iso3) %>% summarise(any_num = any(!is.na(.data[[main_value]])), .groups = "drop")
+
+# all weights in one table
+weights_all <- w_main %>%
+  left_join(w_peak, "iso3") %>% left_join(w_mean12, "iso3") %>%
+  left_join(w_alt, "iso3") %>%
+  left_join(exposure_type, "iso3") %>% left_join(quantified, "iso3") %>%
+
+#host-only countries set to zero (sensitivity analysis)
+  mutate(w_excl_hosts = if_else(exposure_type == "host only", 0, exposure_weight)) %>%
+  mutate(across(c(exposure_weight, w_excl_hosts, w_peak_month, w_mean12_months, w_alt_definition),
+                ~ if_else(any_num, .x, NA_real_)))
+
+write_csv(weights_all, file.path(out_dir, "exposure_weights_all_scenarios.csv"))
+summary(weights_all$exposure_weight)
+
+
+```
+
+## Humanitarian-condition levels (severity stratification of people)
+
+levels 1-5 = people living in the affected area, levels 2-5 = total affected, levels 3-5 = people in need.
+
+```{r levels}
+
+#country months with affected area and all five level counts 
+lvl_month <- panel %>%
+  filter(sev_complete, iso3 != "IND", !is.na(area_use), !is.na(lvl1), !is.na(lvl2), !is.na(lvl3), !is.na(lvl4), !is.na(lvl5)) %>%
+  mutate(lvl_sum = lvl1 + lvl2 + lvl3 + lvl4 + lvl5) %>% filter(lvl_sum > 0) %>%
+  mutate(w_month = pmin(area_use / population, 1),
+         across(c(lvl1, lvl2, lvl3, lvl4, lvl5), ~ w_month * .x / lvl_sum, .names = "w_{.col}"))
+stopifnot(!any(duplicated(lvl_month[c("iso3", "month")])))   
+
+# annual weight per level: mean over the months with a crisis
+w_levels <- lvl_month %>% filter(w_month > 0) %>% group_by(iso3) %>%
+  summarise(across(starts_with("w_lvl"), mean), .groups = "drop") %>%
+  mutate(w_level3plus = w_lvl3 + w_lvl4 + w_lvl5,     
+         w_level4plus = w_lvl4 + w_lvl5)              
+
+#the five level weights should equal the main weight (they differ only where level counts are missing in some months)
+w_levels %>% mutate(sum_levels = w_lvl1 + w_lvl2 + w_lvl3 + w_lvl4 + w_lvl5) %>%
+  left_join(weights_all %>% select(iso3, exposure_weight), by = "iso3") %>%
+  filter(abs(sum_levels - exposure_weight) > 0.01 * exposure_weight) %>% kable(digits = 4)
+```
+
+## Driver groups 
+
+The variable `driver_group` lists all groups of the country, separated by: ; (no hierarchy). A country without any usable driver label is Not specified
+
+```{r driver-groups-build}
+
+# all unique drivers in the drivers column of the severity files (all months), with the group they are mapped to
+driver_list <- severity_raw %>% filter(!is.na(drivers)) %>%
+  mutate(month_no = match(month, month_levels)) %>%
+  separate_rows(drivers, sep = ",") %>% mutate(driver = str_trim(drivers)) %>% filter(driver != "") %>%
+  group_by(driver) %>%
+  summarise(crisis_ids = n_distinct(crisis_id), countries = n_distinct(iso3),
+            first_month = month_levels[min(month_no)], last_month = month_levels[max(month_no)], .groups = "drop") %>%
+  mutate(group = map_driver_group(driver),
+         note  = case_when(!is.na(group) ~ "",
+                           str_to_lower(driver) %in% c("complex crisis", "multiple crises country", "0") ~ "aggregate label: no driver information",
+                           TRUE ~ "NOT MAPPED - check")) %>%
+  arrange(group, desc(crisis_ids))
+kable(driver_list)
+
+# one value per country: all groups the country has 
+group_levels <- c("Armed conflict and violence", "Natural hazards", "Displacement", "Political and economic",
+                  "Epidemic", "Technological disaster", "Food security", "Other seasonal event")   
+country_groups <- crisis_groups %>% distinct(iso3, group)
+country_driver_group <- country_groups %>% mutate(group = factor(group, levels = group_levels)) %>% arrange(iso3, group) %>%
+  group_by(iso3) %>% summarise(driver_group = paste(group, collapse = "; "), .groups = "drop")
+```
+
+## Country-level INFORM table
+
+```{r country}
+# countries with an INFORM country-level row 
+country_level_iso3 <- crisis_list %>% filter(country_row, crisis_id %in% INFORM_2022$crisis_id) %>% pull(iso3) %>% unique()
+
+#one row per country
+INFORM_2022_country <- INFORM_2022 %>%
+  group_by(iso3, country_label) %>%
+  summarise(severity = mean(severity), conditions = mean(conditions), complexity = mean(complexity),
+            crisis_id = paste(sort(unique(crisis_id)), collapse = "; "),
+            crisis    = paste(sort(unique(crisis)),    collapse = "; "),
+            drivers   = paste(sort(unique(drivers)),   collapse = "; "),
+            n_crises  = n(), .groups = "drop") %>%
+  mutate(
+        crisis_type = case_when(
+      str_detect(str_to_lower(crisis), "complex (crisis|in )") | (classify_by_drivers & str_detect(str_to_lower(drivers), "complex crisis"))   ~ "complex",
+      str_detect(str_to_lower(crisis), "multiple") | (classify_by_drivers & str_detect(str_to_lower(drivers), "multiple crises")) ~ "multiple",
+      iso3 %in% country_level_iso3                                                                                                 ~ "multiple",
+      TRUE ~ "single"),
+    crisis_type = if_else(iso3 == "BGD", "multiple", crisis_type)) %>%
+  left_join(weights_all, by = "iso3") %>%
+  left_join(w_levels, by = "iso3") %>%
+  mutate(avg_affected_pct_exposed = exposure_weight) %>%   # compatibility alias for the old downstream code
+  left_join(country_driver_group, by = "iso3") %>%
+  mutate(driver_group = coalesce(driver_group, "Not specified"))
+stopifnot(!any(duplicated(INFORM_2022_country$iso3)))   # one row per country
+
+#checks
+cat("Countries by number of driver groups reported:\n")
+country_groups %>% count(iso3) %>% count(n, name = "countries") %>% kable()
+cat("Countries with driver_group 'Not specified' (only aggregate labels):", sum(INFORM_2022_country$driver_group == "Not specified"), "\n")
+INFORM_2022_country %>% filter(driver_group == "Not specified") %>% select(iso3, country_label, crisis, drivers) %>% kable()
+cat("Consistency: countries labelled 'direct' that have Displacement in driver_group (must be 0):",
+    sum(INFORM_2022_country$exposure_type == "direct" & str_detect(INFORM_2022_country$driver_group, "Displacement"), na.rm = TRUE), "\n")
+
+#number of countries by crisis type
+INFORM_2022_country %>% count(crisis_type) %>% kable()
+
+#countries without exposure weight
+cat("Countries in severity set but without exposure weight:",
+    sum(is.na(INFORM_2022_country$exposure_weight)), "\n")
+INFORM_2022_country %>% filter(is.na(exposure_weight)) %>% select(iso3, country_label, crisis_id) %>% kable()
+
+#countries with exposure data but outside the severity set (India)
+cat("\nCountries with exposure data but not in the severity set (excluded from main analysis):\n")
+weights_all %>% filter(!iso3 %in% INFORM_2022_country$iso3) %>% select(iso3, exposure_weight) %>% kable()
+
+write_csv(INFORM_2022_country, file.path(out_dir, "INFORM_2022_country_v2.csv"))
+```
+
+
+# Build GLOBOCAN–INFORM Merged Dataset Load and clean GLOBOCAN 2022 data
+
+```{r}
+df_Globocan <- read_csv(in_file("Globocan_asr_cases_cumrisk_CRC.csv"))
+
+# Add country data (continent, area, WHO region)
+GCO_country_info <- read_excel(in_file("GCO_country_info.xlsx"))
+
+df_Globocan <- df_Globocan %>%
+  left_join(
+    GCO_country_info %>%
+      select(-who_code) %>%
+      distinct(country_code, .keep_all = TRUE),  
+    by = "country_code") %>%
+  select(-country_label.y) %>%
+  rename(
+    country_label = country_label.x,
+    iso3          = country_iso3) %>%
+  filter(!is.na(iso3)) %>%
+  filter(type == 0) %>%
+  select(-cumrisk, -py)
+
+stopifnot(!any(is.na(df_Globocan$iso3)))
+```
+
+#merge INFORM with Globocan
+
+```{r}
+#Merge GLOBOCAN with INFORM 2022 country-level dataset
+#Countries in GLOBOCAN but not in INFORM are classified as no crisis
+df_merged <- df_Globocan %>%
+  left_join(
+    INFORM_2022_country,
+    by = "iso3"
+  ) %>%
+  select(-country_label.y) %>%
+  rename(country_label = country_label.x) %>%
+  mutate(
+    crisis_type = if_else(is.na(crisis_type), "no crisis", crisis_type)
+  ) %>%
+  select(
+    iso3, country_label, country_code,
+    continent, who_region, area_code, area_label,
+    crisis_id, crisis_type, driver_group, crisis, drivers,
+    severity, conditions, complexity, avg_affected_pct_exposed,
+    exposure_weight, exposure_type, w_excl_hosts, w_peak_month, w_mean12_months,
+    w_alt_definition, w_level3plus, w_level4plus, w_lvl1, w_lvl2, w_lvl3, w_lvl4, w_lvl5,
+    cancer_label, cancer_code, sex, type, cases, asr)
+
+# Check how many countries matched
+cat("Countries in GLOBOCAN:            ", n_distinct(df_Globocan$iso3), "\n")
+cat("Countries in INFORM_2022_country: ", n_distinct(INFORM_2022_country$iso3), "\n")
+cat("Crisis countries in df_merged:    ", 
+    df_merged %>% filter(crisis_type != "no crisis") %>% n_distinct(.$iso3), "\n")
+cat("No-crisis countries in df_merged: ", 
+    df_merged %>% filter(crisis_type == "no crisis") %>% n_distinct(.$iso3), "\n")
+
+# INFORM countries not in GLOBOCAN 
+missing_from_globocan <- anti_join(
+  INFORM_2022_country %>% select(iso3, country_label),
+  df_Globocan %>% distinct(iso3),
+  by = "iso3")
+cat("INFORM countries not in GLOBOCAN:", nrow(missing_from_globocan), "\n")
+missing_from_globocan
+
+# Check for NAs introduced by the join
+colSums(is.na(df_merged))
+
+```
+
+#Add HDI classification
+
+```{r}
+
+#load
+df_hdi <- read_excel(in_file("hdi_2022.xlsx")) %>%
+  select(country_code, hdi_group, hdi_rank)
+
+df_merged <- df_merged %>%
+  left_join(df_hdi, by = "country_code")
+
+#Fill in HDI values missing from the main HDI file 
+hdi_missing <- read_csv(in_file("HDI_Globocan_2022_missing.csv"))
+
+df_merged <- df_merged %>%
+  left_join(
+    hdi_missing %>% select(country_code, hdi_group),
+    by     = "country_code",
+    suffix = c("", "_new")
+  ) %>%
+  mutate(hdi_group = coalesce(hdi_group, hdi_group_new)) %>%
+  select(-hdi_group_new)
+
+#China: manual fix due to country code mismatch across data sources
+df_merged <- df_merged %>%
+  mutate(
+    hdi_group = if_else(iso3 == "CHN", 3,  hdi_group),
+    hdi_rank  = if_else(iso3 == "CHN", 75, hdi_rank))
+
+#Verification 
+df_merged %>%
+  filter(is.na(hdi_group)) %>%
+  distinct(iso3, country_label)
+```
+
+# Calculate crisis-affected cancer cases 
+```{r}
+df_merged <- df_merged %>%
+  mutate(
+    crisis_cases      = cases * exposure_weight,                        
+    crisis_cases_prop = if_else(cases > 0, crisis_cases / cases, NA_real_),
+    cases_excl_hosts  = cases * w_excl_hosts,
+    cases_peak        = cases * w_peak_month,
+    cases_mean12      = cases * w_mean12_months,
+    cases_alt_definition  = cases * w_alt_definition,
+    cases_level3plus  = cases * w_level3plus,
+    cases_level4plus  = cases * w_level4plus)
+```
+
+# Create analysis datasets
+
+```{r}
+
+# Exclude India: no complete INFORM severity index 
+df_merged <- df_merged %>%
+  filter(iso3 != "IND")
+
+stopifnot(!"IND" %in% df_merged$iso3)
+cat("Countries after excluding India:", n_distinct(df_merged$iso3), "\n")
+
+# Rename to baseline dataset
+df_overall_raw <- df_merged
+
+# Fixencoding issues in country_label
+df_overall_raw <- df_overall_raw %>%
+  mutate(
+    country_label = case_when(
+      iso3 == "CIV" ~ "Côte d'Ivoire",
+      iso3 == "REU" ~ "France, La Réunion",
+      iso3 == "TUR" ~ "Türkiye",
+      TRUE          ~ country_label))
+
+# Verify fix
+df_overall_raw %>%
+  filter(iso3 %in% c("CIV", "REU", "TUR")) %>%
+  distinct(iso3, country_label)
+
+# df_main_allcancer: both sexes combined, all cancers combined
+df_main_allcancer <- df_overall_raw %>%
+  filter(type == 0, sex == 0, cancer_label == "All cancers")
+
+cat("Countries in df_main_allcancer:", n_distinct(df_main_allcancer$iso3), "\n")
+
+# df_cancer_sites: both sexes combined, all individual cancer sites retained
+df_cancer_sites <- df_overall_raw %>%
+  filter(type == 0, sex == 0)
+
+cat("Countries in df_cancer_sites: ", n_distinct(df_cancer_sites$iso3), "\n")
+```
+
+
+#labels used in the analyses 
+```{r}
+severity_level_order <- c("Very Low", "Low", "Medium", "High", "Very High")
+
+#Severity label function
+label_severity <- function(x) {
+  case_when(
+    x >= 0 & x <= 1 ~ "Very Low",
+    x >  1 & x <= 2 ~ "Low",
+    x >  2 & x <= 3 ~ "Medium",
+    x >  3 & x <= 4 ~ "High",
+    x >  4 & x <= 5 ~ "Very High",
+    TRUE             ~ NA_character_)}
+
+#Cancer label harmonisation
+harmonise_cancer_labels <- function(df) {
+  df %>%
+    mutate(
+      cancer_label = case_when(
+        cancer_label %in% c("Colon", "Rectum")             ~ "Colorectum",
+        cancer_label == "Brain, central nervous system"     ~ "Brain, CNS",
+        cancer_label == "Liver and intrahepatic bile ducts" ~ "Liver",
+        cancer_label == "Trachea, bronchus and lung"        ~ "Lung",
+        TRUE                                                ~ cancer_label))}
+
+
+```
+
+
+
+# Global Overview
+#recheck for countries included
+
+```{r}
+# Check for duplicate iso3 rows in df_main_allcancer
+duplicates_main <- df_main_allcancer %>%
+  count(iso3, country_label) %>%
+  filter(n > 1)
+
+cat("Duplicates in df_main_allcancer:", nrow(duplicates_main), "\n")
+print(duplicates_main)
+
+# Check for duplicate iso3 rows in df_cancer_sites
+duplicates_sites <- df_cancer_sites %>%
+  filter(cancer_label == "All cancers", sex == 0) %>%
+  count(iso3, country_label) %>%
+  filter(n > 1)
+
+cat("Duplicates in df_cancer_sites:", nrow(duplicates_sites), "\n")
+print(duplicates_sites)
+
+# Check what's in GCO_country_info for Türkiye
+GCO_country_info %>%
+  filter(country_iso3 == "TUR") %>%
+  select(country_code, country_iso3, who_region)
+
+#remove duplicate Türkiye row from df_main_allcancer
+df_main_allcancer <- df_main_allcancer %>%
+  distinct(iso3, cancer_label, sex, type, .keep_all = TRUE)
+
+#remove duplicate from df_cancer_sites as well
+df_cancer_sites <- df_cancer_sites %>%
+  distinct(iso3, cancer_label, sex, type, .keep_all = TRUE)
+
+# Verify
+cat("Countries in df_main_allcancer:", n_distinct(df_main_allcancer$iso3), "\n")
+cat("Rows in df_main_allcancer:     ", nrow(df_main_allcancer), "\n")
+cat("Countries in df_cancer_sites:  ", n_distinct(df_cancer_sites$iso3), "\n")
+```
+
+# Uncertainty setup (GLOBOCAN limits)
+
+```{r uncertainty-load}
+
+unc_file <- in_file("Globocan.csv")
+if (!file.exists(unc_file)) stop("Please add ", unc_file)
+glob_raw <- read_csv(unc_file, show_col_types = FALSE, locale = locale(encoding = "latin1"))   
+
+# coding check
+cat("Values of type:", paste(sort(unique(glob_raw$type)), collapse = ", "),
+    "| sex:", paste(sort(unique(glob_raw$sex)), collapse = ", "), "\n")
+
+# one row per country
+glob_unc <- glob_raw %>%
+  filter(type == 0, sex == 0, cancer_code == 39) %>%
+  distinct(country_code, country_label, total, totallow, totalhigh)
+
+dup <- glob_unc %>% count(country_code) %>% filter(n > 1)
+cat("Countries with more than one different total / limits (must be 0):", nrow(dup), "\n")
+kable(dup)
+
+#world row (GLOBOCAN's own interval for the global total)
+world_row <- glob_unc %>% filter(country_code == 900 | str_detect(str_to_lower(country_label), "^world"))
+cat("World rows found:", nrow(world_row), "\n")
+kable(world_row, format.args = list(big.mark = ","))
+
+glob_ctry <- glob_unc %>%
+  anti_join(world_row, by = "country_code") %>%
+  mutate(rel_hi = log(totalhigh / total), rel_lo = log(total / totallow),
+         sdlog  = if_else(total > 0 & totallow > 0 & totalhigh > 0, rel_hi / 1.96, NA_real_))
+cat("Largest asymmetry of the limits on the log scale (should be close to 0):",
+    round(max(abs(glob_ctry$rel_hi - glob_ctry$rel_lo), na.rm = TRUE), 4), "\n")
+```
+
+
+#preparation of data
+```{r uncertainty-prep}
+
+unc <- df_main_allcancer %>%
+  select(iso3, country_label, country_code, who_region, cases, exposure_weight, w_excl_hosts,
+         w_peak_month, w_mean12_months, w_alt_definition, w_level3plus, w_level4plus, starts_with("w_lvl")) %>%
+  left_join(glob_ctry %>% select(country_code, total, totallow, totalhigh, sdlog), by = "country_code")
+stopifnot(!anyDuplicated(unc$iso3), !anyNA(unc$cases))
+
+# summary of what is left out / not covered 
+cat("Countries in the main data:", nrow(unc), "\n")
+cat("Countries without GLOBOCAN limits (treated as fixed numbers, no error):", sum(is.na(unc$sdlog)), "\n")
+unc %>% filter(is.na(sdlog)) %>% select(iso3, country_label, cases) %>% kable(format.args = list(big.mark = ","))
+
+cat("\nCountries where `total` in Globocan.csv differs by more than 1 % from the cases used in the analysis:\n")
+unc %>% mutate(rel_diff = (total - cases) / cases) %>% filter(abs(rel_diff) > 0.01) %>%
+  select(iso3, country_label, cases, total, rel_diff) %>% kable(digits = 3, format.args = list(big.mark = ","))
+cat("\nSum of country cases in the analysis:", comma(round(sum(unc$cases))),
+    "| GLOBOCAN world total:", comma(round(world_row$total[1])), "\n")
+```
+
+
+
+
+```{r uncertainty-draws}
+
+# country limits scaled to the crisis-affected cases
+lo_i <- if_else(is.na(unc$sdlog), unc$cases, unc$cases * unc$totallow  / unc$total)
+hi_i <- if_else(is.na(unc$sdlog), unc$cases, unc$cases * unc$totalhigh / unc$total)
+
+#GLOBOCAN rule for groups of countries
+pen <- read_delim(in_file("G2022_incidence_penalties_by_country.csv"), delim = ";", show_col_types = FALSE)
+grp_members <- read_csv(in_file("G2022_group_membership.csv"), show_col_types = FALSE)
+pub <- read_csv(in_file("G2022_incidence_allcancers_SE.csv"), show_col_types = FALSE) %>% filter(cancer_code == 39)
+
+#manual coding for China since different country codes are used
+pen         <- pen         %>% mutate(country_code = if_else(country_code == 156, 160, country_code))
+grp_members <- grp_members %>% mutate(country_code = if_else(country_code == 156, 160, country_code))
+pub         <- pub         %>% mutate(code         = if_else(code         == 156, 160, code))
+
+# national cases and population by sex
+cty <- glob_raw %>%
+  filter(cancer_code == 39, type == 0, sex %in% c(1, 2)) %>%
+  group_by(country_code, sex) %>%
+  summarise(n = first(total), py = sum(py), .groups = "drop") %>%
+  left_join(pen %>% select(country_code, q, t, c), by = "country_code")
+
+cat("Countries in the main data without penalties (must be 0):", sum(!unc$country_code %in% pen$country_code), "\n")
+
+# SE of the total of a group
+annex_se <- function(ids, w = NULL, dat = cty) {
+  per_sex <- lapply(1:2, function(s) {
+    x  <- dat %>% filter(sex == s, country_code %in% ids)
+    if (nrow(x) == 0) return(NULL)
+    wt <- x$py * (if (is.null(w)) 1 else w[as.character(x$country_code)])
+    wt <- wt / sum(wt)
+    nn <- sum(wt * x$n)
+    if (!is.finite(nn) || nn <= 0) return(NULL)
+    list(n = nn, q = sum(wt * x$q), t = sum(wt * x$t), c = sum(wt * x$c))
+  })
+  per_sex <- Filter(Negate(is.null), per_sex)
+  if (length(per_sex) == 0) return(NA_real_)
+  base <- sqrt(sum(sapply(per_sex, function(z) 1 / z$n)))
+  qq <- mean(sapply(per_sex, `[[`, "q"))
+  tt <- mean(sapply(per_sex, `[[`, "t"))
+  cc <- mean(sapply(per_sex, `[[`, "c"))
+  100/(100 - cc) * 100/(100 - tt) * 100/(100 - qq) * base
+}
+
+# same rule as annex_se(), but for one sex 
+annex_se_sex <- function(ids, w, s) {
+  x  <- cty %>% filter(sex == s, country_code %in% ids)
+  wt <- x$py * w[as.character(x$country_code)]
+  wt <- wt / sum(wt)
+  nn <- sum(wt * x$n); qq <- sum(wt * x$q); tt <- sum(wt * x$t); cc <- sum(wt * x$c)
+  100/(100 - cc) * 100/(100 - tt) * 100/(100 - qq) / sqrt(nn)
+}
+
+# validation against GLOBOCAN's published SEs of 52 groups
+check_annex <- grp_members %>% distinct(group_code, group_label) %>% rowwise() %>%
+  mutate(replicated = annex_se(grp_members$country_code[grp_members$group_code == group_code]),
+         published  = pub$se_both_sexes[pub$code == group_code],
+         ratio      = replicated / published) %>% ungroup()
+cat("Groups reproduced within 1 %:", sum(abs(check_annex$ratio - 1) < 0.01), "of", nrow(check_annex), "\n")
+check_annex %>% filter(abs(ratio - 1) >= 0.01) %>% kable(digits = 4)
+write_csv(check_annex, file.path(out_dir, "uncertainty_annex_validation.csv"))
+
+# interval for all countries together (scenario table)
+ui_row <- function(label, wcol) {
+  w <- coalesce(unc[[wcol]], 0); names(w) <- unc$country_code
+  crisis <- sum(unc$cases * w); tot <- sum(unc$cases)
+  f <- exp(1.96 * annex_se(unc$country_code[w > 0], w))
+  tibble(scenario = label, crisis_cases = crisis, share_pct = crisis / tot * 100,
+         ui_low = crisis / f, ui_high = crisis * f,
+         share_ui_low = ui_low / tot * 100, share_ui_high = ui_high / tot * 100,
+         check_wide_low = sum(lo_i * w), check_wide_high = sum(hi_i * w))
+}
+
+# interval for any grouping of countries
+#the share uses the fixed number of all cases of the group
+group_ui <- function(grp, wcol = "exposure_weight", dat = cty, u = unc) {
+  w_all <- coalesce(u[[wcol]], 0); names(w_all) <- u$country_code
+  map_dfr(unique(grp$group), function(g) {
+    idx    <- which(u$iso3 %in% grp$iso3[grp$group == g])
+    cases  <- sum(u$cases[idx])
+    crisis <- sum(u$cases[idx] * w_all[idx])
+    ids    <- u$country_code[idx][w_all[idx] > 0]                       # crisis countries of the group
+    f      <- if (length(ids) > 0) exp(1.96 * annex_se(ids, w_all, dat = dat)) else NA_real_
+    tibble(group = g, countries = length(idx), cases = cases, crisis_cases = crisis,
+           share_pct = crisis / cases * 100,
+           ui_low = crisis / f, ui_high = crisis * f,
+           share_ui_low = ui_low / cases * 100, share_ui_high = ui_high / cases * 100)})}
+
+# same for a grouping variable of a data frame with one row per country
+ui_by <- function(df, group_var, wcol = "exposure_weight", crisis_only = FALSE) {
+  grp <- df %>% { if (crisis_only) filter(., crisis_type != "no crisis") else . } %>%
+    distinct(iso3, group = {{ group_var }}) %>% filter(!is.na(group))
+  group_ui(grp, wcol)
+}
+
+```
+
+
+
+# Total cancer cases under crisis (global proportion)
+```{r}
+global_summary <- df_main_allcancer %>%
+  summarise(
+    total_global_cases = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_global_cases * 100)
+
+# 95 % interval, all countries together
+global_summary <- bind_cols(global_summary,
+  group_ui(tibble(iso3 = unc$iso3, group = "Global")) %>% select(ui_low, ui_high, share_ui_low, share_ui_high))
+global_summary
+
+#the global total is the sum of the 184 country estimates for "All cancers" (GLOBOCAN code 39, incl. non-melanoma skin cancer; India excluded)
+total_excl_nmsc <- glob_raw %>% filter(type == 0, sex == 0, cancer_code == 40, country_code %in% unc$country_code) %>%
+  distinct(country_code, total) %>% summarise(n = sum(total)) %>% pull(n)
+cat("Global total incl. NMSC:", global_summary$total_global_cases, "| excl. NMSC:", total_excl_nmsc,
+    "| share of crisis cases excl. NMSC denominator:", round(global_summary$total_crisis_cases / total_excl_nmsc * 100, 1), "%\n")
+
+# By crisis type
+summary_by_crisis_type <- df_main_allcancer %>%
+  filter(!is.na(crisis_type), crisis_type != "no crisis") %>%
+  group_by(crisis_type) %>%
+  summarise(
+    n_countries        = n_distinct(country_label),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    mean_crisis_prop   = mean(crisis_cases_prop, na.rm = TRUE),
+    .groups            = "drop"
+  ) %>%
+  mutate(share_of_total_crisis_cases = total_crisis_cases / sum(total_crisis_cases) * 100) %>%
+  arrange(desc(total_crisis_cases))
+
+# interval of the crisis-affected cases per crisis type 
+summary_by_crisis_type <- summary_by_crisis_type %>%
+  left_join(ui_by(df_main_allcancer, crisis_type, crisis_only = TRUE) %>%
+              select(crisis_type = group, ui_low, ui_high), by = "crisis_type")
+summary_by_crisis_type
+```
+
+# Median and IQR for proportion of cancer cases affected by crisis across crisis countries
+
+```{r}
+summary_prop <- df_main_allcancer %>%
+  filter(!is.na(crisis_type), crisis_type != "no crisis") %>%
+  group_by(country_label) %>%
+  summarise(total_prop = mean(crisis_cases_prop, na.rm = TRUE), .groups = "drop") %>%
+  summarise(
+    n_countries   = n(),
+    median_prop   = median(total_prop, na.rm = TRUE),
+    q1            = quantile(total_prop, 0.25, na.rm = TRUE),
+    q3            = quantile(total_prop, 0.75, na.rm = TRUE),
+    iqr           = IQR(total_prop, na.rm = TRUE),
+    n_above_50pct = sum(total_prop > 0.5)
+  ) %>%
+  mutate(across(median_prop:iqr, ~ scales::percent(.x, accuracy = 1)))
+
+summary_prop
+```
+
+
+# Crisis type distribution 
+
+```{r}
+
+#combining 2 (=Latin America and the Caribbean) and 3 (= Northern America)
+df_continent <- df_main_allcancer %>%
+  mutate(
+    continent = case_when(
+      continent == 1          ~ "Africa",
+      continent == 2 ~ "Latin America and the Caribbean",
+      continent == 3 ~ "Northern America",
+      continent == 4          ~ "Asia",
+      continent == 5          ~ "Europe",
+      continent == 6          ~ "Oceania",
+      TRUE                    ~ "Other"))
+
+```
+
+
+# Cancer Burden by continent
+
+```{r}
+continent_summary <- df_continent %>%
+  filter(!is.na(continent), !is.na(cases)) %>%
+  group_by(continent) %>%
+  summarise(
+    total_cases          = sum(cases, na.rm = TRUE),
+    total_crisis_cases   = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct      = total_crisis_cases / total_cases * 100,
+    pct_of_global_crisis = total_crisis_cases / sum(df_main_allcancer$cases, na.rm = TRUE) * 100,
+    .groups = "drop"
+  ) %>%
+  arrange(desc(prop_crisis_pct)) %>%
+  left_join(ui_by(df_continent, continent) %>%
+              select(continent = group, ui_low, ui_high, share_ui_low, share_ui_high), by = "continent")
+
+continent_summary
+```
+
+# Proportion by UN subregion
+
+```{r}
+subregion_summary <- df_main_allcancer %>%
+  filter(!is.na(area_label), !is.na(cases)) %>%
+  group_by(area_label) %>%
+  summarise(
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_cases * 100,
+    pct_of_global      = total_crisis_cases / sum(df_main_allcancer$cases, na.rm = TRUE) * 100,
+    .groups            = "drop"
+  ) %>%
+  arrange(desc(prop_crisis_pct)) %>%
+  left_join(ui_by(df_main_allcancer, area_label) %>%
+              select(area_label = group, ui_low, ui_high, share_ui_low, share_ui_high), by = "area_label")
+
+subregion_summary
+```
+
+# Cancer burden by hdi 
+```{r}
+#Includes all countries (crisis and no-crisis) as denominator
+df_hdi_cases <- df_main_allcancer %>%
+  filter(!is.na(hdi_group)) %>%
+  group_by(hdi_group) %>%
+  summarise(
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_cases * 100,
+    .groups            = "drop"
+  ) %>%
+  arrange(hdi_group) %>%
+  left_join(ui_by(df_main_allcancer, hdi_group) %>%
+              select(hdi_group = group, ui_low, ui_high, share_ui_low, share_ui_high), by = "hdi_group")
+
+df_hdi_cases
+
+```
+
+# Cancer burden by overall INFORM severity index
+
+```{r}
+
+total_global_cases <- sum(df_main_allcancer$cases, na.rm = TRUE)
+
+#Filter to crisis countries and assign severity category 
+df_severity_index <- df_main_allcancer %>%
+  filter(crisis_type != "no crisis") %>%
+  mutate(severity_cat = label_severity(severity)) %>%
+  filter(!is.na(severity_cat))
+
+#denominator for global proportion
+total_global_crisis_cases <- sum(df_severity_index$crisis_cases, na.rm = TRUE)
+
+#summary table per severity level
+summary_severity_index <- df_severity_index %>%
+  group_by(severity_cat) %>%
+  summarise(
+    n_countries        = n_distinct(country_label),
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    mean_crisis_prop   = mean(crisis_cases_prop, na.rm = TRUE),
+    median_crisis_prop = median(crisis_cases_prop, na.rm = TRUE),
+    .groups            = "drop"
+  ) %>%
+  mutate(
+    prop_within_severity = total_crisis_cases / total_cases * 100,
+    prop_among_crisis_cases = total_crisis_cases / total_global_crisis_cases * 100,
+    prop_among_global_cases = total_crisis_cases / total_global_cases * 100
+  ) %>%
+  arrange(factor(severity_cat, levels = severity_level_order)) %>%
+  left_join(ui_by(df_severity_index, severity_cat, crisis_only = TRUE) %>%
+              select(severity_cat = group, ui_low, ui_high, share_ui_low, share_ui_high), by = "severity_cat")
+
+summary_severity_index
+
+```
+
+# Cancer burden by conditions of people affected index
+
+```{r}
+
+# Filter to crisis countries and assign severity category based on conditions index
+df_conditions <- df_main_allcancer %>%
+  filter(crisis_type != "no crisis") %>%
+  mutate(severity_cat = label_severity(conditions)) %>%
+  filter(!is.na(severity_cat))
+
+total_conditions_crisis_cases <- sum(df_conditions$crisis_cases, na.rm = TRUE)
+
+# Summary table per conditions severity level
+summary_conditions <- df_conditions %>%
+  group_by(severity_cat) %>%
+  summarise(
+    n_countries        = n_distinct(country_label),
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    mean_crisis_prop   = mean(crisis_cases_prop, na.rm = TRUE),
+    median_crisis_prop = median(crisis_cases_prop, na.rm = TRUE),
+    .groups            = "drop"
+  ) %>%
+  mutate(
+    prop_crisis_within_cat      = total_crisis_cases / total_cases * 100,
+    prop_among_global_cases     = total_crisis_cases / total_global_cases * 100,
+    prop_among_all_crisis_cases = total_crisis_cases / total_conditions_crisis_cases * 100
+  ) %>%
+  arrange(factor(severity_cat, levels = severity_level_order)) %>%
+  left_join(ui_by(df_conditions, severity_cat, crisis_only = TRUE) %>%
+              select(severity_cat = group, ui_low, ui_high, share_ui_low, share_ui_high), by = "severity_cat")
+
+summary_conditions
+```
+
+# Cancer burden by complexity of crisis index
+
+```{r}
+#Filter to crisis countries and assign severity category based on complexity index
+df_complexity <- df_main_allcancer %>%
+  filter(crisis_type != "no crisis") %>%
+  mutate(severity_cat = label_severity(complexity)) %>%
+  filter(!is.na(severity_cat))
+
+total_complexity_crisis_cases <- sum(df_complexity$crisis_cases, na.rm = TRUE)
+
+# Summary table per complexity severity level
+summary_complexity <- df_complexity %>%
+  group_by(severity_cat) %>%
+  summarise(
+    n_countries        = n_distinct(country_label),
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    mean_crisis_prop   = mean(crisis_cases_prop, na.rm = TRUE),
+    median_crisis_prop = median(crisis_cases_prop, na.rm = TRUE),
+    .groups            = "drop"
+  ) %>%
+  mutate(
+    prop_within_complexity = total_crisis_cases / total_cases * 100,
+    prop_among_all_crisis_cases = total_crisis_cases / total_complexity_crisis_cases * 100,
+    prop_among_global_cases = total_crisis_cases / total_global_cases * 100
+  ) %>%
+  arrange(factor(severity_cat, levels = severity_level_order)) %>%
+  left_join(ui_by(df_complexity, severity_cat, crisis_only = TRUE) %>%
+              select(severity_cat = group, ui_low, ui_high, share_ui_low, share_ui_high), by = "severity_cat")
+
+summary_complexity
+```
+
+# severity by continent 
+```{r}
+
+# One row per country
+df_severity_dist <- df_continent %>%
+  filter(!is.na(crisis_type), crisis_type != "no crisis") %>%
+  distinct(country_label, continent, severity) %>%
+  mutate(severity_cat = label_severity(severity)) %>%
+  filter(!is.na(severity_cat))
+
+# Distribution of severity levels within each continent
+df_severity_by_continent <- df_severity_dist %>%
+  group_by(continent, severity_cat) %>%
+  summarise(n_countries = n(), .groups = "drop") %>%
+  group_by(continent) %>%
+  mutate(
+    total_countries      = sum(n_countries),
+    prop_within_continent = n_countries / total_countries * 100
+  ) %>%
+  arrange(continent, factor(severity_cat, levels = severity_level_order))
+
+df_severity_by_continent
+
+#proportions within each continent should sum to 100%
+df_severity_by_continent %>%
+  group_by(continent) %>%
+  summarise(sum_pct = sum(prop_within_continent))
+
+# Share of crisis countries within each severity level by continent
+df_severity_global_share <- df_severity_dist %>%
+  group_by(severity_cat, continent) %>%
+  summarise(n_countries = n(), .groups = "drop") %>%
+  group_by(severity_cat) %>%
+  mutate(
+    total_global      = sum(n_countries),
+    global_share_perc = n_countries / total_global * 100
+  ) %>%
+  arrange(factor(severity_cat, levels = severity_level_order),
+          desc(global_share_perc))
+
+df_severity_global_share
+
+#shares within each severity level should sum to 100%
+df_severity_global_share %>%
+  group_by(severity_cat) %>%
+  summarise(sum_pct = sum(global_share_perc))
+```
+
+# by subregion
+```{r}
+df_severity_subregion <- df_main_allcancer %>%
+  filter(!is.na(crisis_type), crisis_type != "no crisis") %>%
+  distinct(country_label, area_label, severity) %>%
+  mutate(severity_cat = label_severity(severity)) %>%
+  filter(!is.na(severity_cat))
+
+# Distribution of severity levels within each subregion
+df_severity_by_subregion <- df_severity_subregion %>%
+  group_by(area_label, severity_cat) %>%
+  summarise(n_countries = n(), .groups = "drop") %>%
+  group_by(area_label) %>%
+  mutate(
+    total_countries        = sum(n_countries),
+    prop_within_subregion  = n_countries / total_countries * 100
+  ) %>%
+  arrange(area_label, factor(severity_cat, levels = severity_level_order))
+
+df_severity_by_subregion
+
+# Subregions with highest share of high/very high severity countries
+severity_high_subregion <- df_severity_by_subregion %>%
+  filter(severity_cat %in% c("High", "Very High")) %>%
+  group_by(area_label) %>%
+  summarise(
+    n_high    = sum(n_countries),
+    perc_high = sum(prop_within_subregion),
+    .groups   = "drop"
+  ) %>%
+  arrange(desc(perc_high))
+
+severity_high_subregion
+
+#proportions within each subregion should sum to 100%
+df_severity_by_subregion %>%
+  group_by(area_label) %>%
+  summarise(sum_pct = sum(prop_within_subregion))
+
+```
+
+
+
+#cancer site analysis main population
+```{r}
+
+# Uses df_cancer_sites 
+# Excluded codes: 17 = NMSC, 37-40 = aggregate/other categories
+
+#Base dataset: individual cancer sites, harmonised labels
+df_sites_clean <- df_cancer_sites %>%
+  filter(!cancer_code %in% c(17, 37, 38, 39, 40)) %>%
+  harmonise_cancer_labels()
+
+# Total cases per crisis type — cancer_code 39 = All cancers aggregate
+total_cases_by_crisis_adult <- df_cancer_sites %>%
+  filter(cancer_code == 39) %>%
+  group_by(crisis_type) %>%
+  summarise(total_cases = sum(cases, na.rm = TRUE), .groups = "drop")
+
+total_cases_by_crisis_adult
+
+#Top 5 cancer sites per crisis type 
+#Aggregated across all countries within each crisis type
+df_sites_agg_adult <- df_sites_clean %>%
+  group_by(cancer_code, cancer_label, crisis_type) %>%
+  summarise(cases = sum(cases, na.rm = TRUE), .groups = "drop")
+
+# Top 5 per crisis type
+top5_adult <- df_sites_agg_adult %>%
+  group_by(crisis_type) %>%
+  arrange(desc(cases), .by_group = TRUE) %>%
+  slice_head(n = 5) %>%
+  ungroup()
+
+# All other cancer sites grouped as Other cancers
+other_adult <- df_sites_agg_adult %>%
+  anti_join(top5_adult, by = c("cancer_code", "cancer_label", "crisis_type")) %>%
+  group_by(crisis_type) %>%
+  summarise(
+    cancer_label = "Other cancers",
+    cases        = sum(cases, na.rm = TRUE),
+    .groups      = "drop"
+  )
+
+# Combine top 5 and other, add percentage of total
+df_adult_sites_final <- bind_rows(top5_adult, other_adult) %>%
+  left_join(total_cases_by_crisis_adult, by = "crisis_type") %>%
+  mutate(
+    pct       = cases / total_cases * 100,
+    pct_label = round(pct, 1)
+  ) %>%
+  arrange(crisis_type, desc(cases))
+
+df_adult_sites_final
+
+# Top 5 overall across all crisis countries combined 
+top5_adult_overall <- df_sites_clean %>%
+  filter(crisis_type %in% c("single", "multiple", "complex")) %>%
+  group_by(cancer_label) %>%
+  summarise(total_cases = sum(cases, na.rm = TRUE), .groups = "drop") %>%
+  arrange(desc(total_cases)) %>%
+  slice_head(n = 5) %>%
+  mutate(
+    pct_of_top5 = round(total_cases / sum(total_cases) * 100, 1)
+  )
+
+top5_adult_overall
+
+# Top 5 by crisis type with absolute incidence numbers
+top5_adult_by_crisis <- df_sites_clean %>%
+  filter(crisis_type %in% c("single", "multiple", "complex")) %>%
+  group_by(crisis_type, cancer_label) %>%
+  summarise(total_cases = sum(cases, na.rm = TRUE), .groups = "drop") %>%
+  group_by(crisis_type) %>%
+  arrange(desc(total_cases), .by_group = TRUE) %>%
+  slice_head(n = 5) %>%
+  mutate(
+    total_all  = sum(total_cases),
+    pct_within = round(total_cases / total_all * 100, 1)
+  ) %>%
+  ungroup() %>%
+  arrange(crisis_type, desc(total_cases))
+
+top5_adult_by_crisis
+
+#Top 5 by continent (crisis countries only) 
+top5_adult_continent <- df_sites_clean %>%
+  filter(crisis_type %in% c("single", "multiple", "complex")) %>%
+  group_by(continent, cancer_code, cancer_label) %>%
+  summarise(total_cases = sum(cases, na.rm = TRUE), .groups = "drop") %>%
+  group_by(continent) %>%
+  arrange(desc(total_cases), .by_group = TRUE) %>%
+  slice_head(n = 5) %>%
+  mutate(pct = round(total_cases / sum(total_cases) * 100, 1)) %>%
+  ungroup() %>%
+  arrange(continent, desc(total_cases))
+
+top5_adult_continent
+
+# Total adult cancer cases in crisis countries 
+cat("Total adult cancer cases in crisis countries:",
+    df_main_allcancer %>%
+      filter(crisis_type != "no crisis") %>%
+      summarise(total = sum(cases, na.rm = TRUE)) %>%
+      pull(total) %>%
+      scales::comma(), "\n")
+```
+
+
+
+#childhood cancer population  anlaysis
+#load data and clean datasets 
+```{r}
+df_child_raw <- read_csv(in_file("Globocan_asr_cases_cumrisk_child.csv"))
+
+df_child_raw <- df_child_raw %>%
+  left_join(
+    GCO_country_info %>%
+      select(-who_code) %>%
+      distinct(country_code, .keep_all = TRUE),
+    by = "country_code"
+  ) %>%
+  select(-country_label.y) %>%
+  rename(
+    country_label = country_label.x,
+    iso3          = country_iso3
+  ) %>%
+  filter(!is.na(iso3)) %>%
+  filter(type == 0) %>%
+  select(-cumrisk, -py)
+```
+
+#fix country labels 
+```{r}
+df_child_raw <- df_child_raw %>%
+  mutate(
+    country_label = case_when(
+      iso3 == "CIV" ~ "Côte d'Ivoire",
+      iso3 == "REU" ~ "France, La Réunion",
+      iso3 == "TUR" ~ "Türkiye",
+      TRUE          ~ country_label
+    )
+  )
+```
+
+#clean inform 
+```{r}
+inform_country_clean <- INFORM_2022_country %>%
+  distinct(iso3, .keep_all = TRUE) %>%
+  select(-country_label)
+```
+
+#merge inform 
+```{r}
+df_child_raw <- df_child_raw %>%
+  left_join(inform_country_clean, by = "iso3") %>%
+  mutate(
+    crisis_type = if_else(is.na(crisis_type), "no crisis", crisis_type)
+  )
+```
+
+#hdi 
+```{r}
+df_child_raw <- df_child_raw %>%
+  left_join(df_hdi, by = "country_code") %>%
+  left_join(
+    hdi_missing %>% select(country_code, hdi_group),
+    by = "country_code",
+    suffix = c("", "_new")
+  ) %>%
+  mutate(
+    hdi_group = coalesce(hdi_group, hdi_group_new)
+  ) %>%
+  select(-hdi_group_new) %>%
+  mutate(
+    hdi_group = if_else(iso3 == "CHN", 3, hdi_group),
+    hdi_rank  = if_else(iso3 == "CHN", 75, hdi_rank)
+  )
+```
+
+#india exclusion 
+```{r}
+df_child_raw <- df_child_raw %>%
+  filter(iso3 != "IND")
+```
+
+#crisis cases
+```{r}
+df_child_raw <- df_child_raw %>%
+  mutate(
+    crisis_cases = cases * avg_affected_pct_exposed,
+    crisis_cases_prop = if_else(
+      cases > 0,
+      crisis_cases / cases,
+      NA_real_
+    ),
+    cases_excl_hosts = cases * w_excl_hosts,
+    cases_alt_definition = cases * w_alt_definition
+  )
+```
+
+#analysis datasets
+```{r}
+
+df_child_allcancer <- df_child_raw %>%
+  filter(sex == 0, cancer_label == "All cancers")
+
+df_child_sites <- df_child_raw %>%
+  filter(sex == 0)
+
+cat("Countries (all cancer):", n_distinct(df_child_allcancer$iso3), "\n")
+cat("Countries (sites):", n_distinct(df_child_sites$iso3), "\n")
+
+stopifnot(
+  nrow(df_child_allcancer) == n_distinct(df_child_allcancer$iso3)
+)
+
+
+cols_to_check <- c(
+  "crisis_type",
+  "avg_affected_pct_exposed",
+  "crisis_cases",
+  "hdi_group",
+  "who_region"
+)
+
+colSums(is.na(df_child_allcancer %>% select(all_of(cols_to_check))))
+
+
+```
+
+#uncertainty for childhood cases (area rule applied to the childhood cases)
+```{r child-uncertainty-setup}
+# n = childhood cases (0-14) by country and sex; weights = people aged 0-14 (population file: age1 + age2 + age3
+pop_child <- read_csv(in_file(pop_file), show_col_types = FALSE) %>%
+  filter(sex %in% c(1, 2)) %>% mutate(py = age1 + age2 + age3) %>% select(country_code, sex, py)
+
+cty_child <- df_child_raw %>%
+  filter(cancer_label == "All cancers", sex %in% c(1, 2)) %>%
+  distinct(country_code, sex, .keep_all = TRUE) %>%
+  select(country_code, sex, n = cases) %>%
+  left_join(pop_child, by = c("country_code", "sex")) %>%
+  left_join(cty %>% select(country_code, sex, q, t, c), by = c("country_code", "sex"))
+cat("Childhood rows by sex (must be both 1 and 2):", paste(names(table(cty_child$sex)), table(cty_child$sex), collapse = " | "), "\n")
+cat("Childhood rows without population or penalties (must be 0):", sum(is.na(cty_child$py) | is.na(cty_child$q)), "\n")
+
+# one row per country: childhood cases (both sexes) and the exposure weight
+unc_child <- df_child_allcancer %>% distinct(iso3, .keep_all = TRUE) %>%
+  transmute(iso3, country_code, cases, exposure_weight = avg_affected_pct_exposed)
+
+cont_lab <- function(x) case_when(x == 1 ~ "Africa", x == 2 ~ "Latin America and the Caribbean", x == 3 ~ "Northern America",
+                                  x == 4 ~ "Asia", x == 5 ~ "Europe", x == 6 ~ "Oceania", TRUE ~ "Other")
+child_ui <- function(group_vec) {
+  d <- df_child_allcancer %>% distinct(iso3, .keep_all = TRUE)
+  g <- group_vec(d)
+  group_ui(tibble(iso3 = d$iso3, group = g) %>% filter(!is.na(group)), dat = cty_child, u = unc_child) %>%
+    select(group, ui_low, ui_high, share_ui_low, share_ui_high)
+}
+```
+
+#crisis affected cases 
+```{r}
+
+global_child_summary <- df_child_allcancer %>%
+  summarise(
+    total_cases         = sum(cases, na.rm = TRUE),
+    total_crisis_cases  = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct     = total_crisis_cases / total_cases * 100
+  ) %>%
+  bind_cols(child_ui(function(d) rep("All countries", nrow(d))) %>% select(-group))
+global_child_summary
+```
+
+#continent
+```{r}
+continent_summary_child <- df_child_allcancer %>%
+  filter(!is.na(cases)) %>%
+  mutate(
+    continent = case_when(
+      continent == 1          ~ "Africa",
+      continent == 2 ~ "Latin America and the Caribbean",
+      continent == 3 ~ "Northern America",
+      continent == 4          ~ "Asia",
+      continent == 5          ~ "Europe",
+      continent == 6          ~ "Oceania",
+      TRUE                    ~ "Other"
+    )
+  ) %>%
+  group_by(continent) %>%
+  summarise(
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_cases * 100,
+    .groups            = "drop"
+  ) %>%
+  left_join(child_ui(function(d) cont_lab(d$continent)) %>% rename(continent = group), by = "continent") %>%
+  arrange(desc(prop_crisis_pct))
+
+continent_summary_child
+```
+
+#subregion 
+```{r}
+subregion_summary_child <- df_child_allcancer %>%
+  filter(!is.na(cases), !is.na(area_label)) %>%
+  group_by(area_label) %>%
+  summarise(
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_cases * 100,
+    .groups            = "drop"
+  ) %>%
+  left_join(child_ui(function(d) d$area_label) %>% rename(area_label = group), by = "area_label") %>%
+  arrange(desc(prop_crisis_pct))
+
+subregion_summary_child
+```
+
+#hdi 
+```{r}
+hdi_summary_child <- df_child_allcancer %>%
+  filter(!is.na(hdi_group)) %>%
+  group_by(hdi_group) %>%
+  summarise(
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_cases * 100,
+    .groups            = "drop"
+  ) %>%
+  left_join(child_ui(function(d) d$hdi_group) %>% rename(hdi_group = group), by = "hdi_group") %>%
+  arrange(hdi_group)
+
+hdi_summary_child
+
+
+```
+
+#sub-saharan africa 
+```{r}
+ssa_iso3 <- c(
+  "AGO","BDI","BEN","BFA","BWA","CAF","CIV","CMR","COD","COG",
+  "COM","CPV","DJI","ERI","ETH","GAB","GHA","GIN","GMB","GNB",
+  "GNQ","KEN","LBR","LSO","MDG","MLI","MOZ","MRT","MUS","MWI",
+  "NAM","NER","NGA","RWA","SDN","SEN","SLE","SOM","SSD","STP",
+  "SWZ","TCD","TGO","TZA","UGA","ZAF","ZMB","ZWE"
+)
+
+df_child_ssa <- df_child_allcancer %>%
+  filter(iso3 %in% ssa_iso3)
+
+ssa_summary <- df_child_ssa %>%
+  summarise(
+    total_cases = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    proportion_affected = total_crisis_cases / total_cases,
+    proportion_pct = proportion_affected * 100,
+    n_countries = n_distinct(iso3)
+  )
+
+ssa_summary
+
+#non ssa countries 
+africa_iso3 <- df_child_allcancer %>%
+  filter(continent == 1) %>%
+  distinct(iso3) %>%
+  pull(iso3)
+
+ssa_iso3 <- c(
+  "AGO","BDI","BEN","BFA","BWA","CAF","CIV","CMR","COD","COG",
+  "COM","CPV","DJI","ERI","ETH","GAB","GHA","GIN","GMB","GNB",
+  "GNQ","KEN","LBR","LSO","MDG","MLI","MOZ","MRT","MUS","MWI",
+  "NAM","NER","NGA","RWA","SDN","SEN","SLE","SOM","SSD","STP",
+  "SWZ","TCD","TGO","TZA","UGA","ZAF","ZMB","ZWE"
+)
+
+north_africa_iso3 <- setdiff(africa_iso3, ssa_iso3)
+
+df_child_north_africa <- df_child_allcancer %>%
+  filter(iso3 %in% north_africa_iso3)
+
+
+north_africa_summary <- df_child_north_africa %>%
+  summarise(
+    total_cases = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    proportion_affected = total_crisis_cases / total_cases,
+    proportion_pct = proportion_affected * 100,
+    n_countries = n_distinct(iso3)
+  )
+
+north_africa_summary
+
+```
+
+
+#cancer site analysis 
+```{r}
+# Cancer site analysis — childhood cancers 
+# Base dataset: individual cancer sites, crisis countries only
+df_child_sites_clean <- df_child_sites %>%
+  filter(!cancer_code %in% c(37, 38, 39, 40)) %>%
+  harmonise_cancer_labels()
+
+# Total cases per crisis type (used as denominator for percentages)
+# cancer_code 39 = All cancers aggregate — used as total denominator
+total_cases_by_crisis <- df_child_sites %>%
+  filter(cancer_code == 39) %>%
+  group_by(crisis_type) %>%
+  summarise(total_cases = sum(cases, na.rm = TRUE), .groups = "drop")
+
+total_cases_by_crisis
+
+# Top 5 cancer sites per crisis type, Aggregated across all countries within each crisis type
+df_sites_agg <- df_child_sites_clean %>%
+  group_by(cancer_code, cancer_label, crisis_type) %>%
+  summarise(cases = sum(cases, na.rm = TRUE), .groups = "drop")
+
+# Top 5 per crisis type
+top5_child <- df_sites_agg %>%
+  group_by(crisis_type) %>%
+  arrange(desc(cases), .by_group = TRUE) %>%
+  slice_head(n = 5) %>%
+  ungroup()
+
+# All other cancer sites grouped as Other cancers
+other_child <- df_sites_agg %>%
+  anti_join(top5_child, by = c("cancer_code", "cancer_label", "crisis_type")) %>%
+  group_by(crisis_type) %>%
+  summarise(
+    cancer_label = "Other cancers",
+    cases        = sum(cases, na.rm = TRUE),
+    .groups      = "drop"
+  )
+
+# Combine top 5 and other, add percentage of total
+df_child_sites_final <- bind_rows(top5_child, other_child) %>%
+  left_join(total_cases_by_crisis, by = "crisis_type") %>%
+  mutate(
+    pct       = cases / total_cases * 100,
+    pct_label = round(pct, 1)
+  ) %>%
+  arrange(crisis_type, desc(cases))
+
+df_child_sites_final
+
+#Top 5 overall across all crisis countries combined 
+top5_child_overall <- df_child_sites_clean %>%
+  filter(crisis_type %in% c("single", "multiple", "complex")) %>%
+  group_by(cancer_label) %>%
+  summarise(total_cases = sum(cases, na.rm = TRUE), .groups = "drop") %>%
+  arrange(desc(total_cases)) %>%
+  slice_head(n = 5) %>%
+  mutate(
+    pct_of_top5 = round(total_cases / sum(total_cases) * 100, 1)
+  )
+
+top5_child_overall
+
+# Top 5 by crisis type with absolute incidence numbers
+top5_child_by_crisis <- df_child_sites_clean %>%
+  filter(crisis_type %in% c("single", "multiple", "complex")) %>%
+  group_by(crisis_type, cancer_label) %>%
+  summarise(total_cases = sum(cases, na.rm = TRUE), .groups = "drop") %>%
+  group_by(crisis_type) %>%
+  arrange(desc(total_cases), .by_group = TRUE) %>%
+  slice_head(n = 5) %>%
+  mutate(
+    total_all   = sum(total_cases),
+    pct_within  = round(total_cases / total_all * 100, 1)
+  ) %>%
+  ungroup() %>%
+  arrange(crisis_type, desc(total_cases))
+
+top5_child_by_crisis
+
+# Total childhood cancer cases in crisis countries
+cat("Total childhood cancer cases in crisis countries:",
+    df_child_allcancer %>%
+      filter(crisis_type != "no crisis") %>%
+      summarise(total = sum(cases, na.rm = TRUE)) %>%
+      pull(total) %>%
+      scales::comma(), "\n")
+```
+
+
+
+
+#sex stratified analysis 
+```{r}
+
+
+# Filter to sex-stratified incidence, all cancers combined
+df_sex <- df_overall_raw %>%
+  filter(
+    type == 0,
+    sex != 0,
+    cancer_label == "All cancers",
+    iso3 != "IND"
+  ) %>%
+  mutate(
+    crisis_cases      = cases * avg_affected_pct_exposed,
+    crisis_cases_prop = if_else(cases > 0, crisis_cases / cases, NA_real_)
+  )
+
+#Verify no duplicates
+df_sex %>%
+  count(iso3, sex) %>%
+  filter(n > 1)
+
+#Verify no missing values 
+colSums(is.na(df_sex %>%
+                select(crisis_type, avg_affected_pct_exposed,
+                       crisis_cases, hdi_group, who_region)))
+
+cat("Countries in df_sex:", n_distinct(df_sex$iso3), "\n")
+cat("Sex categories:     ", unique(df_sex$sex), "\n")
+
+#Global summary by sex
+global_sex_summary <- df_sex %>%
+  group_by(sex) %>%
+  summarise(
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_cases * 100,
+    .groups            = "drop"
+  )
+
+global_sex_summary
+
+
+
+
+#continent 
+sex_continent_summary <- df_sex %>%
+  mutate(
+    continent = case_when(
+      continent == 1          ~ "Africa",
+      continent == 2 ~ "Latin America and the Caribbean",
+      continent == 3 ~ "Northern America",
+      continent == 4          ~ "Asia",
+      continent == 5          ~ "Europe",
+      continent == 6          ~ "Oceania",
+      TRUE                    ~ "Other"
+    )
+  ) %>%
+  filter(!is.na(continent)) %>%
+  group_by(sex, continent) %>%
+  summarise(
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_cases * 100,
+    .groups            = "drop"
+  ) %>%
+  arrange(sex, desc(prop_crisis_pct))
+
+sex_continent_summary
+
+#subregion 
+
+sex_subregion_summary <- df_sex %>%
+  filter(!is.na(area_label)) %>%
+  group_by(sex, area_label) %>%
+  summarise(
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_cases * 100,
+    .groups            = "drop"
+  ) %>%
+  arrange(sex, desc(prop_crisis_pct))
+
+sex_subregion_summary
+
+
+
+#Crisis burden by sex and HDI 
+sex_hdi_summary <- df_sex %>%
+  filter(!is.na(hdi_group)) %>%
+  group_by(sex, hdi_group) %>%
+  summarise(
+    total_cases        = sum(cases, na.rm = TRUE),
+    total_crisis_cases = sum(crisis_cases, na.rm = TRUE),
+    prop_crisis_pct    = total_crisis_cases / total_cases * 100,
+    .groups            = "drop"
+  ) %>%
+  arrange(sex, hdi_group)
+
+sex_hdi_summary
+
+```
+
+## Uncertainty intervals by sex
+
+```{r sex-ui}
+
+# GLOBOCAN area rule same weights as the main analysis; no random draws
+ui_sex <- function(sx, dat) {
+  d <- dat %>% filter(sex == sx, !is.na(g)) %>%
+    select(-any_of("country_code")) %>%
+    left_join(unc %>% select(iso3, country_code), by = "iso3") %>%
+    mutate(w = coalesce(avg_affected_pct_exposed, 0))
+  w_all <- d$w; names(w_all) <- d$country_code
+  map_dfr(unique(d$g), function(k) {
+    i     <- which(d$g == k)
+    cases <- sum(d$cases[i]); crisis <- sum(d$cases[i] * d$w[i])
+    ids   <- d$country_code[i][d$w[i] > 0]
+    f     <- if (length(ids) > 0) exp(1.96 * annex_se_sex(ids, w_all, sx)) else NA_real_
+    tibble(sex = sx, group = k, cases = cases, crisis_cases = crisis, share_pct = crisis / cases * 100,
+           ui_low = crisis / f, ui_high = crisis * f,
+           share_ui_low = ui_low / cases * 100, share_ui_high = ui_high / cases * 100)
+  })
+}
+
+sex_ui_global <- map_dfr(1:2, ~ ui_sex(.x, df_sex %>% mutate(g = "All countries")))
+sex_ui_continent <- map_dfr(1:2, ~ ui_sex(.x, df_sex %>% mutate(g = case_when(
+  continent == 1 ~ "Africa", continent == 2 ~ "Latin America and the Caribbean", continent == 3 ~ "Northern America",
+  continent == 4 ~ "Asia", continent == 5 ~ "Europe", continent == 6 ~ "Oceania", TRUE ~ "Other"))))
+sex_ui_subregion <- map_dfr(1:2, ~ ui_sex(.x, df_sex %>% mutate(g = area_label)))
+sex_ui_hdi       <- map_dfr(1:2, ~ ui_sex(.x, df_sex %>% mutate(g = hdi_group)))
+
+kable(sex_ui_global, digits = 1, format.args = list(big.mark = ","))     # crisis cases must match global_sex_summary
+kable(sex_ui_continent, digits = 1, format.args = list(big.mark = ","))
+
+# text version for the manuscript
+fmt_c <- function(x) format(round(x), big.mark = ",", trim = TRUE)
+sex_text <- sex_ui_global %>%
+  transmute(sex = recode(as.character(sex), `1` = "Men", `2` = "Women"),
+            `Cases under crisis` = sprintf("%s (%s–%s)", fmt_c(crisis_cases), fmt_c(ui_low), fmt_c(ui_high)),
+            `Share of the sex's cases` = sprintf("%.1f%% (%.1f–%.1f%%)", share_pct, share_ui_low, share_ui_high))
+kable(sex_text)
+```
+
+
+# Sensitivity analyses and uncertainty
+
+## Global total and sensitivity of the weight
+
+```{r global}
+total_global_cases <- sum(df_main_allcancer$cases, na.rm = TRUE)
+
+scenario_table <- tibble(
+  scenario = c(paste0("MAIN: ", main_label, ", mean over months with a crisis (active months)"),
+               "Host-only countries excluded", "12-month mean (duration-adjusted; months without a crisis = 0)", "Peak month",
+               paste0("Alternative definition: ", alt_label)),
+  cases = c(sum(df_main_allcancer$crisis_cases,    na.rm = TRUE),
+            sum(df_main_allcancer$cases_excl_hosts, na.rm = TRUE),
+            sum(df_main_allcancer$cases_mean12,     na.rm = TRUE),
+            sum(df_main_allcancer$cases_peak,       na.rm = TRUE),
+            sum(df_main_allcancer$cases_alt_definition, na.rm = TRUE))
+) %>% mutate(pct_of_global_cases = cases / total_global_cases * 100,
+             cases = round(cases), pct_of_global_cases = round(pct_of_global_cases, 2))
+kable(scenario_table, format.args = list(big.mark = ","))
+write_csv(scenario_table, file.path(out_dir, "scenario_table.csv"))
+```
+
+
+```{r global-main}
+df_main_allcancer %>%
+  summarise(countries_with_crisis = sum(crisis_type != "no crisis"),
+            total_cases = sum(cases), crisis_cases = sum(crisis_cases, na.rm = TRUE),
+            pct = crisis_cases / total_cases * 100) %>% kable(digits = 2, format.args = list(big.mark = ","))
+
+# by crisis type
+df_main_allcancer %>% filter(crisis_type != "no crisis") %>%
+  group_by(crisis_type) %>%
+  summarise(countries = n(), total_cases = sum(cases), crisis_cases = sum(crisis_cases, na.rm = TRUE),
+            prop_within = crisis_cases / total_cases * 100, .groups = "drop") %>%
+  mutate(share_of_crisis_cases = crisis_cases / sum(crisis_cases) * 100) %>%
+  left_join(ui_by(df_main_allcancer, crisis_type, crisis_only = TRUE) %>% select(crisis_type = group, ui_low, ui_high), by = "crisis_type") %>%
+  kable(digits = 1, format.args = list(big.mark = ","))
+
+# by exposure type (direct / mixed / host only)
+df_main_allcancer %>% filter(crisis_type != "no crisis") %>%
+  group_by(exposure_type) %>%
+  summarise(countries = n(), crisis_cases = sum(crisis_cases, na.rm = TRUE), .groups = "drop") %>%
+  mutate(share = crisis_cases / sum(crisis_cases) * 100) %>%
+  left_join(ui_by(df_main_allcancer, exposure_type, crisis_only = TRUE) %>% select(exposure_type = group, ui_low, ui_high), by = "exposure_type") %>%
+  kable(digits = 1, format.args = list(big.mark = ","))
+```
+
+
+## Burden by driver group 
+
+
+```{r driver-group-tables}
+# a country is counted in every group it has
+group_table <- df_main_allcancer %>% filter(crisis_type != "no crisis") %>%
+  left_join(country_groups, by = "iso3") %>% mutate(group = coalesce(group, "Not specified")) %>%
+  group_by(group) %>%
+  summarise(countries = n(), cases_in_these_countries = sum(cases), crisis_cases = sum(crisis_cases, na.rm = TRUE),
+            crisis_cases_pct_of_their_cases = crisis_cases / cases_in_these_countries * 100, .groups = "drop") %>%
+  arrange(desc(crisis_cases)) %>%
+  left_join(df_main_allcancer %>% filter(crisis_type != "no crisis") %>% select(iso3) %>%
+              left_join(country_groups, by = "iso3") %>% mutate(group = coalesce(group, "Not specified")) %>%
+              group_ui(.) %>% select(group, ui_low, ui_high, share_ui_low, share_ui_high), by = "group")
+kable(group_table, digits = 1, format.args = list(big.mark = ","))
+
+# crisis type x group
+df_main_allcancer %>% filter(crisis_type != "no crisis") %>%
+  left_join(country_groups, by = "iso3") %>% mutate(group = coalesce(group, "Not specified")) %>%
+  count(group, crisis_type) %>% pivot_wider(names_from = crisis_type, values_from = n, values_fill = 0) %>% kable()
+
+write_csv(group_table, file.path(out_dir, "driver_groups_non_exclusive.csv"))
+```
+
+
+# Uncertainty: scenarios and countries
+
+```{r uncertainty-scenarios}
+ui_table <- bind_rows(
+  ui_row(paste0("MAIN: ", main_label, ", active months"), "exposure_weight"),
+  ui_row("Host-only countries excluded",           "w_excl_hosts"),
+  ui_row("12-month mean (duration-adjusted)",            "w_mean12_months"),
+  ui_row("Peak month",                                    "w_peak_month"),
+  ui_row(paste0("Alternative definition: ", alt_label),  "w_alt_definition"))
+
+ui_table %>% mutate(across(where(is.numeric), ~ round(.x, 2))) %>% kable(format.args = list(big.mark = ","))
+write_csv(ui_table, file.path(out_dir, "uncertainty_table_scenarios.csv"))
+
+
+```
+
+#country ui
+
+```{r uncertainty-country}
+
+#ui for every country 
+country_ui <- unc %>%
+  mutate(w = coalesce(exposure_weight, 0),
+         crisis_cases = cases * w, crisis_low = lo_i * w, crisis_high = hi_i * w,
+         rel_width_pct = (hi_i - lo_i) / cases / 2 * 100) %>%
+  filter(w > 0) %>%
+  select(iso3, country_label, cases, exposure_weight, crisis_cases, crisis_low, crisis_high, rel_width_pct) %>%
+  arrange(desc(crisis_cases))
+write_csv(country_ui, file.path(out_dir, "uncertainty_table_countries.csv"))
+country_ui %>% head(10) %>% kable(digits = 3, format.args = list(big.mark = ","))
+```
+
+## Top-10 countries by proportion, with intervals
+
+```{r uncertainty-top10}
+
+# the interval belongs to the number of crisis-affected cases (crisis_low / crisis_high above)
+top_countries_cases <- country_ui %>% slice_max(crisis_cases, n = 10) %>% pull(country_label)   # ten countries with most crisis-affected cases
+country_ui %>% filter(country_label %in% top_countries_cases) %>%
+  select(country_label, crisis_cases, crisis_low, crisis_high) %>% arrange(desc(crisis_cases)) %>%
+  kable(digits = 0, format.args = list(big.mark = ","))
+```
+
+## Crisis cases by humanitarian-condition level, with intervals
+
+
+```{r uncertainty-levels}
+
+lvl_names <- c(w_lvl1 = "1 minimal", w_lvl2 = "2 stressed", w_lvl3 = "3 moderate", w_lvl4 = "4 severe", w_lvl5 = "5 extreme",
+               w_level3plus = "Levels 3-5 (moderate to extreme)", w_level4plus = "Levels 4-5 (severe or extreme)")
+level_table <- imap_dfr(lvl_names, function(lab, col) {
+  d <- group_ui(tibble(iso3 = unc$iso3, group = lab), wcol = col)  
+  d %>% select(level = group, crisis_cases, ui_low, ui_high, share_ui_low, share_ui_high)
+}) %>%
+  mutate(share_of_global_cases = crisis_cases / total_global_cases * 100,
+         share_ui_low  = ui_low  / total_global_cases * 100,
+         share_ui_high = ui_high / total_global_cases * 100,
+         countries = map_int(names(lvl_names), ~ sum(coalesce(unc[[.x]], 0) > 0)))
+
+# the five single levels add up 
+lvl_single <- level_table[1:5, ]
+level_table <- level_table %>%
+  mutate(share_of_crisis_cases = crisis_cases / sum(df_main_allcancer$crisis_cases, na.rm = TRUE) * 100)
+
+level_coverage <- tibble(
+  main_crisis_cases = sum(df_main_allcancer$crisis_cases, na.rm = TRUE),
+  with_level_data   = sum(lvl_single$crisis_cases),
+  without_level_data = sum(df_main_allcancer$crisis_cases, na.rm = TRUE) - sum(lvl_single$crisis_cases),
+  countries_without_level_data = sum(unc$exposure_weight > 0 & coalesce(unc$w_lvl1 + unc$w_lvl2 + unc$w_lvl3 + unc$w_lvl4 + unc$w_lvl5, 0) == 0, na.rm = TRUE))
+print(level_coverage)
+kable(level_table, digits = 1, format.args = list(big.mark = ","))
+write_csv(level_table, file.path(out_dir, "crisis_cases_by_level.csv"))
+```
+
+
+
+# India 
+
+```{r india}
+panel %>% filter(iso3 == "IND") %>%
+  select(month, crisis_id, crisis, area_km2, pop_area, affected, affected_use) %>% kable(format.args = list(big.mark = ","))
+
+india_w <- weights_all %>% filter(iso3 == "IND")
+
+# India is not in df_merged so its all-cancer cases are taken from Globocan.csv
+india_cases <- glob_raw %>% filter(country_code == 356, type == 0, sex == 0, cancer_code == 39) %>% distinct(total) %>% pull(total) %>% first()
+cat("India: weight =", percent(india_w$exposure_weight, accuracy = 0.001),
+    "| all-cancer cases =", comma(india_cases),
+    "| exposure-weighted cases =", comma(round(india_cases * india_w$exposure_weight)), "\n")
+cat("If 'affected' is missing for all months the weight is NA: report India as 'crisis present, magnitude not quantifiable', not as 0.\n")
+
+# India scenarios: main analysis plus India with weight 0, with the weight from the INFORM counts, and fully exposed
+main_cases  <- sum(df_main_allcancer$cases,        na.rm = TRUE)   # expect 18,555,433
+main_crisis <- sum(df_main_allcancer$crisis_cases, na.rm = TRUE)   # expect 2,808,704
+india_weight <- india_w$exposure_weight
+
+scen <- tibble(
+  assumption = c("India not exposed (w = 0)", "India with INFORM affected population (w from counts)", "India fully exposed (w = 1)"),
+  w = c(0, india_weight, 1)
+) %>%
+  mutate(india_crisis = w * india_cases,
+         crisis_total = main_crisis + india_crisis,
+         denominator  = main_cases + india_cases,
+         share_pct    = 100 * crisis_total / denominator)
+print(scen, width = Inf)
+
+# 95% UI of the India scenario with the INFORM weight: GLOBOCAN area rule with India (code 356) added to the weights
+stopifnot(356 %in% cty$country_code)
+w_ind <- coalesce(unc$exposure_weight, 0); names(w_ind) <- unc$country_code
+w_ind <- c(w_ind, setNames(india_weight, "356"))
+f_ind <- exp(1.96 * annex_se(as.integer(names(w_ind))[w_ind > 0], w_ind))
+india_ui <- scen[2, ] %>%
+  mutate(ui_low  = crisis_total / f_ind, ui_high = crisis_total * f_ind,
+         share_ui_low = ui_low / denominator * 100, share_ui_high = ui_high / denominator * 100)
+india_ui
+```
+
+
+## Crisis countries: detail table
+
+```{r country-overview}
+# one row per country: crisis, exposure weight, crisis-affected cases and 95% UI (used for Supplementary Tables 1, 6 and 7)
+clean_tokens <- function(x) map_chr(x, ~ if (is.na(.x)) NA_character_ else paste(sort(unique(str_trim(unlist(str_split(.x, "[,;]"))))), collapse = ", "))
+
+# months and mean population in the affected area per country 
+months_tbl <- panel %>% filter(sev_complete, !is.na(area_use)) %>%
+  group_by(iso3, month) %>% summarise(area = max(area_use), .groups = "drop") %>%
+  group_by(iso3) %>% summarise(months_used = n(), mean_pop_area = mean(area), .groups = "drop")
+
+country_overview <- df_main_allcancer %>%
+  left_join(months_tbl, by = "iso3") %>%
+  left_join(country_ui %>% select(iso3, new_ui_low = crisis_low, new_ui_high = crisis_high), by = "iso3") %>%
+  transmute(country_label, iso3, continent, crisis_type, exposure_type, driver_group,
+            crisis_id, crisis, drivers = clean_tokens(drivers),
+            months_used, mean_pop_area, severity, conditions, complexity, cases,
+            new_weight = exposure_weight, alt_weight_affected = w_alt_definition,
+            new_crisis_cases = crisis_cases, new_ui_low, new_ui_high,
+            alt_crisis_cases = cases_alt_definition) %>%
+  arrange(country_label)
+
+crisis_countries_overview <- country_overview %>% filter(crisis_type != "no crisis") %>% arrange(desc(new_crisis_cases))
+nrow(crisis_countries_overview)   
+
+```
+
+
+# Table 2 for the manuscript
+
+```{r table2}
+# Table 2 for the manuscript
+fmt_nN <- function(k, n) if (k == 0) "-" else sprintf("%d/%d (%.1f%%)", k, n, 100 * k / n)
+fmt_pc <- function(x) if (is.na(x) || x == 0) "-" else sprintf("%.2f%%", x)
+fmt_i  <- function(x) as.character(round(x))
+
+child_by_country <- df_child_allcancer %>% distinct(iso3, .keep_all = TRUE) %>%
+  select(iso3, child_cases = cases, child_crisis = crisis_cases)
+
+t2_df <- df_continent %>% distinct(iso3, .keep_all = TRUE) %>%
+  left_join(child_by_country, by = "iso3") %>%
+  mutate(hdi_lab = case_when(hdi_group == 4 ~ "Very High HDI", hdi_group == 3 ~ "High HDI",
+                             hdi_group == 2 ~ "Medium HDI",    hdi_group == 1 ~ "Low HDI"))
+
+# order of the subregions inside a continent (
+sub_pref <- c("Central America", "Caribbean", "South America",
+              "Northern Africa", "Western Africa", "Middle Africa", "Eastern Africa", "Southern Africa",
+              "Western Europe", "Northern Europe", "Southern Europe", "Eastern Europe", "Central and Eastern Europe",
+              "Western Asia", "South Central Asia", "South-Central Asia", "Eastern Asia", "South-Eastern Asia",
+              "Australia/New Zealand", "Australia-New Zealand", "Melanesia", "Micronesia", "Polynesia")
+cat("Subregion labels in the data that are not in sub_pref (they are put last):",
+    paste(setdiff(unique(na.omit(t2_df$area_label)), sub_pref), collapse = ", "), "\n")
+
+# rows of the table: world, continents with their subregions, HDI groups
+specs <- list(list(label = "World", level = "world", idx = rep(TRUE, nrow(t2_df))))
+for (ct in c("Northern America", "Latin America and the Caribbean", "Africa", "Europe", "Asia", "Oceania")) {
+  specs[[length(specs) + 1]] <- list(label = ct, level = "continent", idx = coalesce(t2_df$continent == ct, FALSE))
+  subs <- t2_df %>% filter(continent == ct, !is.na(area_label), area_label != ct) %>%
+    distinct(area_label) %>% arrange(match(area_label, sub_pref)) %>% pull(area_label)
+  for (sr in subs)
+    specs[[length(specs) + 1]] <- list(label = ifelse(sr == "Eastern Europe", "Central and Eastern Europe", sr), level = "subregion",
+                                       idx = coalesce(t2_df$continent == ct & t2_df$area_label == sr, FALSE))
+}
+for (h in c("Very High HDI", "High HDI", "Medium HDI", "Low HDI"))
+  specs[[length(specs) + 1]] <- list(label = h, level = "HDI", idx = coalesce(t2_df$hdi_lab == h, FALSE))
+
+# 95% UI of the crisis-affected cases per row 
+members <- bind_rows(lapply(specs, function(s)
+  tibble(iso3 = t2_df$iso3[s$idx], group = paste0(s$level, ": ", s$label))))
+ui_t2 <- group_ui(members)
+
+# counts and cases per row
+table2 <- bind_rows(lapply(specs, function(s) {
+  d <- t2_df[s$idx, ]; n <- nrow(d)
+  tibble(Region = s$label, level = s$level, key = paste0(s$level, ": ", s$label),
+         `Single crisis`   = fmt_nN(sum(d$crisis_type == "single",   na.rm = TRUE), n),
+         `Multiple crises` = fmt_nN(sum(d$crisis_type == "multiple", na.rm = TRUE), n),
+         `Complex crisis`  = fmt_nN(sum(d$crisis_type == "complex",  na.rm = TRUE), n),
+         `Total cancer cases`                  = fmt_i(sum(d$cases, na.rm = TRUE)),
+         `Cancer cases under crisis`           = fmt_i(sum(d$crisis_cases, na.rm = TRUE)),
+         `Percentage of cancer cases under crisis` = fmt_pc(100 * sum(d$crisis_cases, na.rm = TRUE) / sum(d$cases, na.rm = TRUE)),
+         `Total childhood cancer cases`        = fmt_i(sum(d$child_cases, na.rm = TRUE)),
+         `Childhood cancer cases under crisis` = fmt_i(sum(d$child_crisis, na.rm = TRUE)),
+         `Percentage of childhood cancer cases under crisis` = fmt_pc(100 * sum(d$child_crisis, na.rm = TRUE) / sum(d$child_cases, na.rm = TRUE)))
+})) %>%
+  left_join(ui_t2 %>% transmute(key = group, ui_low, ui_high, share_ui_low, share_ui_high), by = "key") %>%
+  mutate(
+    `Cancer cases under crisis` = if_else(is.na(ui_low), `Cancer cases under crisis`,
+        paste0(`Cancer cases under crisis`, " (", fmt_i(ui_low), "–", fmt_i(ui_high), ")")),
+    `Percentage of cancer cases under crisis` = if_else(is.na(ui_low), `Percentage of cancer cases under crisis`,
+        paste0(`Percentage of cancer cases under crisis`, " (", sprintf("%.2f", share_ui_low), "–", sprintf("%.2f%%", share_ui_high), ")"))) %>%
+  select(-key, -ui_low, -ui_high, -share_ui_low, -share_ui_high)
+
+# 95% UI for childhood cases per row 
+ui_t2_child <- group_ui(members %>% filter(iso3 %in% unc_child$iso3), dat = cty_child, u = unc_child) %>%
+  transmute(key = group, c_low = ui_low, c_high = ui_high, cs_low = share_ui_low, cs_high = share_ui_high)
+
+table2 <- table2 %>%
+  mutate(key = paste0(level, ": ", Region)) %>%
+  left_join(ui_t2_child, by = "key") %>%
+  mutate(
+    `Childhood cancer cases under crisis` = if_else(is.na(c_low) | c_high == 0,
+        `Childhood cancer cases under crisis`,
+        paste0(`Childhood cancer cases under crisis`, " (", fmt_i(c_low), "–", fmt_i(c_high), ")")),
+    `Percentage of childhood cancer cases under crisis` = if_else(is.na(cs_low) | cs_high == 0,
+        `Percentage of childhood cancer cases under crisis`,
+        paste0(`Percentage of childhood cancer cases under crisis`, " (",
+               sprintf("%.2f", cs_low), "–", sprintf("%.2f%%", cs_high), ")"))) %>%
+  select(-key, -c_low, -c_high, -cs_low, -cs_high)
+
+kable(table2)
+write_csv(table2, file.path(out_dir, "table2_new.csv"))
+
+# check against the main result 
+cat("World row, cases under crisis:", table2$`Cancer cases under crisis`[1], "| scenario table main:", fmt_i(scenario_table$cases[1]), "\n")
+```
+
+
+
+#check 
+```{r}
+
+# checks of the numbers  in the Results
+tot_all  <- sum(total_cases_by_crisis_adult$total_cases[total_cases_by_crisis_adult$crisis_type != "no crisis"])
+tot_sites <- df_sites_clean %>%
+  filter(crisis_type %in% c("single","multiple","complex")) %>%
+  summarise(s = sum(cases, na.rm = TRUE)) %>% pull(s)
+top5_sum <- sum(top5_adult_overall$total_cases)                   
+
+c(all_cancers = tot_all, sum_of_sites = tot_sites, top5 = top5_sum,
+  share_of_all = round(top5_sum / tot_all * 100, 1),
+  share_of_sites = round(top5_sum / tot_sites * 100, 1))
+
+
+#infection 
+inf_sites <- df_sites_clean %>%
+  mutate(group = if_else(crisis_type %in% c("single","multiple","complex"), "Crisis countries", "No-crisis countries"))
+
+tot_g <- df_cancer_sites %>%
+  filter(cancer_code == 39) %>%
+  mutate(group = if_else(crisis_type %in% c("single","multiple","complex"), "Crisis countries", "No-crisis countries")) %>%
+  group_by(group) %>% summarise(total = sum(cases, na.rm = TRUE), .groups = "drop")
+
+inf_sites %>%
+  filter(grepl("cervix|liver", cancer_label, ignore.case = TRUE)) %>%
+  group_by(group, cancer_label) %>%
+  summarise(cases = sum(cases, na.rm = TRUE), .groups = "drop") %>%
+  left_join(tot_g, by = "group") %>%
+  mutate(share = round(cases / total * 100, 1))
+
+
+tot_c <- df_cancer_sites %>% filter(cancer_code == 39) %>%
+  group_by(country_code) %>% summarise(total = sum(cases, na.rm = TRUE), .groups = "drop")
+
+inf_country <- df_sites_clean %>%
+  filter(grepl("cervix|liver", cancer_label, ignore.case = TRUE)) %>%
+  group_by(country_code, crisis_type, cancer_label) %>%
+  summarise(cases = sum(cases, na.rm = TRUE), .groups = "drop") %>%
+  left_join(tot_c, by = "country_code") %>%
+  mutate(share = cases / total * 100,
+         group = if_else(crisis_type %in% c("single","multiple","complex"), "Crisis", "No crisis"))
+
+inf_country %>% group_by(cancer_label, group) %>%
+  summarise(n = n(), median = median(share, na.rm = TRUE),
+            q1 = quantile(share, .25, na.rm = TRUE), q3 = quantile(share, .75, na.rm = TRUE),
+            .groups = "drop")
+
+
+#country
+country_overview %>%
+  filter(grepl("Latin", continent), crisis_type != "no crisis") %>%
+  arrange(desc(new_crisis_cases)) %>%
+  mutate(share = round(new_crisis_cases / sum(new_crisis_cases) * 100, 1),
+         cumulative = cumsum(share)) %>%
+  select(country_label, new_crisis_cases, share, cumulative) %>% head(6)
+
+#second 
+country_overview %>%
+  filter(grepl("Venezuela|Haiti|Colombia|Dominican|Salvador|Brazil|Mexico", country_label)) %>%
+  transmute(country_label,
+            main_weight_pct = round(new_weight * 100, 1),
+            direct_weight_pct = round(alt_weight_affected * 100, 1),
+            main_cases = round(new_crisis_cases), direct_cases = round(alt_crisis_cases),
+            ratio = round(alt_crisis_cases / new_crisis_cases, 2))
+
+
+#northern africa 
+na_tbl <- df_main_allcancer %>%
+  filter(grepl("Northern Africa", area_label)) %>%
+  transmute(country_label, crisis_type, exposure_type, driver_group,
+            severity = round(severity, 2),
+            national_cases = round(cases),
+            weight_pct = round(exposure_weight * 100, 1),
+            crisis_cases = round(crisis_cases),
+            direct_only_pct = round(w_alt_definition * 100, 1)) %>%
+  mutate(share_of_subregion = round(crisis_cases / sum(crisis_cases) * 100, 1)) %>%
+  arrange(desc(crisis_cases))
+
+na_tbl
+c(total_crisis = sum(na_tbl$crisis_cases), total_cases = sum(na_tbl$national_cases),
+  pct = round(sum(na_tbl$crisis_cases) / sum(na_tbl$national_cases) * 100, 1))   # expect about 62.9
+
+```
+
+# Session info
+
+```{r session}
+sessionInfo()
+```
